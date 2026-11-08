@@ -1,0 +1,12 @@
+{
+  "name": "autopost",
+  "version": "1.0.0",
+  "description": "Schedule and auto-publish posts and stories to Instagram, Facebook, X, LinkedIn, TikTok, Threads and Pinterest, with true-to-platform previews.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node test/e2e.js"
+  }
+}
