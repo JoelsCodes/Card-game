@@ -133,16 +133,16 @@ export class SupabaseStore implements TreeStore {
     if (from && !parent) throw new Error('That path no longer exists.');
     const plan = planPlacement(uid, l.data.map(toLimb), paths, parent ?? null);
     let limbId = plan.limbId;
-    let newLimbId: string | null = null;
-    if (plan.newLimb) {
-      const { data: limb, error: le } = await this.db
+    let newLimbIds: string[] = [];
+    if (plan.newLimbs.length) {
+      const { data: rows, error: le } = await this.db
         .from('limbs')
-        .insert({ user_id: uid, ...plan.newLimb })
-        .select('id')
-        .single();
+        .insert(plan.newLimbs.map((nl) => ({ user_id: uid, ...nl })))
+        .select('id, ordinal');
       if (le) throw le;
-      newLimbId = limb.id;
-      if (plan.onNewLimb) limbId = limb.id;
+      const byOrdinal = new Map((rows as Row[]).map((r) => [r.ordinal, r.id as string]));
+      newLimbIds = [...byOrdinal.values()];
+      if (plan.onNewLimb >= 0) limbId = byOrdinal.get(plan.newLimbs[plan.onNewLimb].ordinal) ?? null;
     }
     const { data, error } = await this.db
       .from('branches')
@@ -160,7 +160,7 @@ export class SupabaseStore implements TreeStore {
       .select('*')
       .single();
     if (error) {
-      if (newLimbId) await this.db.from('limbs').delete().eq('id', newLimbId);
+      if (newLimbIds.length) await this.db.from('limbs').delete().in('id', newLimbIds);
       throw error;
     }
     try {

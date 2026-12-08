@@ -25,6 +25,7 @@ export default function TreeScreen() {
         onBranchPress={openBranch}
         focus={lastGrown}
         bottomInset={insets.bottom + 20}
+        topInset={insets.top + 92}
       />
 
       <View pointerEvents="box-none" style={[styles.header, { paddingTop: insets.top + 8 }]}>

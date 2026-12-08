@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
  * Screenshots the tree's first view at several sizes (local store, web build, 390x800).
+ * With WHOLE=1, also after tapping "Whole tree" (whole-NNN.png).
  *   npx expo export -p web && NODE_PATH=$(npm root -g) node --import tsx tests/e2e/growth-preview.js [outDir] [5,15,30,60,120]
  */
 const fs = require('fs');
@@ -42,6 +43,11 @@ const { makeDb } = require('./fixture.ts');
     await page.waitForTimeout(1500);
     const meta = await page.getByText(/branches ·/).textContent();
     await page.screenshot({ path: path.join(OUT, `grow-${String(n).padStart(3, '0')}.png`) });
+    if (process.env.WHOLE) {
+      await page.getByTestId('whole-tree').click();
+      await page.waitForTimeout(1200);
+      await page.screenshot({ path: path.join(OUT, `whole-${String(n).padStart(3, '0')}.png`) });
+    }
     console.log(`${n} branches: ${meta}${errors.length ? ' ERRORS: ' + errors.join(' | ') : ''}`);
     await page.close();
   }

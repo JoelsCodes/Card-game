@@ -5,7 +5,7 @@ import { makeDb } from '../../tests/e2e/fixture';
 import { labelAt, placeLabels, woodDots, type PlacedLabel } from './labels';
 import { layoutTree } from './layout';
 
-const ART = { segmentVariants: 6, leafVariants: 3, trunkStages: 5, clusterVariants: 3 };
+const ART = { segmentVariants: 6, leafVariants: 3, trunkStages: 5, clusterVariants: 3, grassVariants: 3 };
 const FS = 16;
 const view = { w: 390, h: 800, top: 96, bottom: 110 };
 const measure = (t: string) => t.length * 7.5;

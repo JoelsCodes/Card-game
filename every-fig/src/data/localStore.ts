@@ -81,11 +81,11 @@ export class LocalStore implements TreeStore {
     const parent = parentBranchId ? db.branches.find((x) => x.id === parentBranchId)! : null;
     const plan = planPlacement(db.userId, limbs, db.branches, parent);
     let limbId = plan.limbId;
-    if (plan.newLimb) {
-      const limb: Limb = { id: randomUUID(), userId: db.userId, ...plan.newLimb, createdAt: t };
+    plan.newLimbs.forEach((nl, i) => {
+      const limb: Limb = { id: randomUUID(), userId: db.userId, ...nl, createdAt: t };
       limbs.push(limb);
-      if (plan.onNewLimb) limbId = limb.id;
-    }
+      if (plan.onNewLimb === i) limbId = limb.id;
+    });
     const b: Branch = {
       id: randomUUID(),
       userId: db.userId,

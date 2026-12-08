@@ -37,6 +37,12 @@ export const TREE_ART = {
     require('../../assets/tree/foliage_cluster_2.png'),
     require('../../assets/tree/foliage_cluster_3.png'),
   ],
+  /** Grass tufts, drawn at a fixed size along the ground. */
+  grass: [
+    require('../../assets/tree/grass_1.png'),
+    require('../../assets/tree/grass_2.png'),
+    require('../../assets/tree/grass_3.png'),
+  ],
   fig: require('../../assets/tree/fig.png'),
   ground: require('../../assets/tree/ground.png'),
   paper: require('../../assets/tree/paper_texture.png'),
@@ -54,6 +60,8 @@ export const ART_METRICS = {
   figAnchor: { x: 64, y: 4 },
   /** The ground image's horizon (where the trunk stands), as a fraction of its height. */
   groundHorizon: 0.32,
+  /** Grass tuft images stand on their bottom center. */
+  grassAnchor: { x: 64, y: 124 },
 };
 
 export const ART_COUNTS = {
@@ -61,6 +69,7 @@ export const ART_COUNTS = {
   leafVariants: TREE_ART.leaves.length,
   trunkStages: TREE_ART.trunkStages.length,
   clusterVariants: TREE_ART.clusters.length,
+  grassVariants: TREE_ART.grass.length,
 };
 
 export interface TreeImages {
@@ -69,6 +78,7 @@ export interface TreeImages {
   tip: SkImage | null;
   leaves: (SkImage | null)[];
   clusters: (SkImage | null)[];
+  grass: (SkImage | null)[];
   fig: SkImage | null;
   ground: SkImage | null;
   paper: SkImage | null;
@@ -82,6 +92,7 @@ export function useTreeImages(): TreeImages {
     tip: useImage(TREE_ART.tip),
     leaves: TREE_ART.leaves.map((src) => useImage(src)),
     clusters: TREE_ART.clusters.map((src) => useImage(src)),
+    grass: TREE_ART.grass.map((src) => useImage(src)),
     fig: useImage(TREE_ART.fig),
     ground: useImage(TREE_ART.ground),
     paper: useImage(TREE_ART.paper),

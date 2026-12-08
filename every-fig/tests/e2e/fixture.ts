@@ -29,11 +29,11 @@ export function makeDb(n: number, opts: FixtureOptions = {}) {
     const plan = planPlacement(userId, limbs, branches, parent, r);
     let limbId = plan.limbId;
     const createdAt = stamp();
-    if (plan.newLimb) {
-      const limb: Limb = { id: `l${limbs.length}`, userId, ...plan.newLimb, createdAt };
+    plan.newLimbs.forEach((nl, k) => {
+      const limb: Limb = { id: `l${limbs.length}`, userId, ...nl, createdAt };
       limbs.push(limb);
-      if (plan.onNewLimb) limbId = limb.id;
-    }
+      if (plan.onNewLimb === k) limbId = limb.id;
+    });
     const parentEntries = parent ? entries.filter((e) => e.branchId === parent.id) : [];
     branches.push({
       id,

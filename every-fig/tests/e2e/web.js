@@ -171,9 +171,26 @@ function check(cond, msg) {
   await tid('add-button').waitFor({ timeout: 20000 });
   await page.waitForTimeout(1500);
 
+  // The view opens at the fixed scale, ground above the buttons; "Whole tree" fits it all, and
+  // tapping again goes back.
+  const closeUp = await page.screenshot();
+  await tid('whole-tree').click();
+  await page.waitForTimeout(1000);
+  const wholeShot = await page.screenshot();
+  await shot('10b-whole-tree');
+  const wholeLabel = await tid('whole-tree').textContent();
+  await tid('whole-tree').click();
+  await page.waitForTimeout(1000);
+  const backLabel = await tid('whole-tree').textContent();
+  check(!closeUp.equals(wholeShot) && /close/i.test(wholeLabel) && /whole/i.test(backLabel), '"Whole tree" zooms out to fit, and back');
+  await tid('whole-tree').click();
+  await page.waitForTimeout(1000);
+
   // Tap on a branch opens it: find a point on screen that hits a branch by sampling.
   let opened = false;
-  for (const [x, y] of [[120, 500], [270, 500], [110, 420], [280, 420], [130, 600], [260, 600], [100, 360], [290, 360]]) {
+  const grid = [];
+  for (let y = 180; y <= 560; y += 40) for (let x = 60; x <= 330; x += 30) grid.push([x, y]);
+  for (const [x, y] of grid) {
     // The first tap on a branch whose name is hidden shows the name; the next tap opens it.
     await page.mouse.click(x, y);
     await page.waitForTimeout(500);

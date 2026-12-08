@@ -1,6 +1,7 @@
 /**
  * The storybook tree, drawn with Skia from the assets in assets/tree.
- * Drag to follow branches past the screen edge, pinch to zoom, tap a branch to open it.
+ * Drawn at one fixed scale: only the tree grows, so growth shows. Drag to follow branches past the
+ * screen edge, pinch to zoom, tap a branch to open it, "Whole tree" to see all of it at once.
  *
  * Wood is drawn by bending the straight hand-drawn images along each branch's curve
  * (triangle meshes textured with the image), so every branch can wander and curl.
@@ -12,7 +13,10 @@ import {
   Group,
   Image,
   ImageShader,
+  LinearGradient,
+  Mask,
   Rect,
+  vec,
   Skia,
   Text as SkText,
   useFont,
@@ -24,7 +28,7 @@ import {
   type SkRect,
 } from '@shopify/react-native-skia';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import {
   GestureDetector,
   usePanGesture,
@@ -37,6 +41,7 @@ import { useDerivedValue, useSharedValue, withDecay, withTiming, Easing, type Sh
 import { scheduleOnRN } from 'react-native-worklets';
 import { GROWTH } from '../config/growth';
 import type { Branch, EntrySegment, Limb } from '../types';
+import { colors, fonts } from '../theme';
 import { ART_COUNTS, ART_METRICS, useTreeImages, type TreeImages } from './art';
 import { labelAt, placeLabels, woodDots, type PlacedLabel } from './labels';
 import { hitTestBranch, layoutTree, type SpinePoint, type SpriteGeom, type Strip, type TreeLayout } from './layout';
@@ -48,14 +53,16 @@ interface Props {
   onBranchPress?: (branchId: string) => void;
   /** When this changes, the view glides to that branch's end (e.g. right after adding to it). */
   focus?: { branchId: string; at: number } | null;
-  /** Extra space at the bottom of the screen that UI covers (tab bar, buttons). */
+  /** Extra space at the bottom of the screen that UI covers (safe area). */
   bottomInset?: number;
+  /** Space at the top that the header covers. */
+  topInset?: number;
 }
 
 const LABEL_SIZE = 16;
 const LABEL_FONT = require('@expo-google-fonts/eb-garamond/400Regular_Italic/EBGaramond_400Regular_Italic.ttf');
 
-export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bottomInset = 0 }: Props) {
+export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bottomInset = 0, topInset = 110 }: Props) {
   const images = useTreeImages();
   const font = useFont(LABEL_FONT, LABEL_SIZE);
   const layout = useMemo(() => layoutTree({ limbs, branches, segments }, ART_COUNTS), [limbs, branches, segments]);
@@ -80,7 +87,7 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
         layout,
         dots,
         cam: { tx: tx.value, ty: ty.value, s: scale.value },
-        view: { w: size.w, h: size.h, top: V.labelTopInset, bottom: Math.max(V.labelBottomInset, bottomInset + 70) },
+        view: { w: size.w, h: size.h, top: Math.max(V.labelTopInset, topInset), bottom: Math.max(V.labelBottomInset, bottomInset + 90) },
         measure: (t) => font.getTextWidth(t),
         fontSize: LABEL_SIZE,
         selected,
@@ -88,7 +95,7 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
         pad: V.labelPadding,
       }),
     );
-  }, [font, size, layout, dots, tx, ty, scale, selected, focus, bottomInset]);
+  }, [font, size, layout, dots, tx, ty, scale, selected, focus, bottomInset, topInset]);
   const settleRef = useRef(settle);
   settleRef.current = settle;
   const settleSoon = useCallback(() => settleRef.current(), []);
@@ -99,28 +106,55 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
     setSize({ w: width, h: height });
   }, []);
 
-  // Keep the pan limits in step with the tree, and open zoomed to fit the whole tree.
+  // The view it opens at: the fixed scale, trunk centered, the ground just above the buttons.
+  const home = useCallback(
+    () => ({ s: GROWTH.view.scale, x: size.w / 2, y: size.h - bottomInset - GROWTH.view.groundFromBottom }),
+    [size, bottomInset],
+  );
+  // The whole tree fitted on screen (never closer than the fixed scale).
+  const whole = useCallback(() => {
+    const tb = layout.treeBounds;
+    const roomH = size.h - topInset - (bottomInset + 100);
+    const s = Math.max(
+      GROWTH.view.minScale,
+      Math.min(GROWTH.view.scale, (size.w - 32) / (tb.maxX - tb.minX), roomH / (tb.maxY - tb.minY)),
+    );
+    return { s, x: size.w / 2 - ((tb.minX + tb.maxX) / 2) * s, y: topInset + roomH / 2 - ((tb.minY + tb.maxY) / 2) * s };
+  }, [layout, size, topInset, bottomInset]);
+  const [wholeView, setWholeView] = useState(false);
+  const glide = useCallback(
+    (to: { s: number; x: number; y: number }) => {
+      const cfg = { duration: 650, easing: Easing.inOut(Easing.cubic) };
+      scale.value = withTiming(to.s, cfg);
+      tx.value = withTiming(to.x, cfg);
+      ty.value = withTiming(to.y, cfg, (done) => {
+        if (done) scheduleOnRN(settleSoon);
+      });
+    },
+    [scale, tx, ty, settleSoon],
+  );
+  const toggleWhole = useCallback(() => {
+    setWholeView((w) => {
+      glide(w ? home() : whole());
+      return !w;
+    });
+  }, [glide, home, whole]);
+
+  // Keep the pan limits in step with the tree, and open at the fixed scale.
   useEffect(() => {
     if (!size.w || !size.h) return;
     const m = GROWTH.view.margin;
     const b = layout.bounds;
     bounds.value = { minX: b.minX - m, maxX: b.maxX + m, minY: b.minY - m, maxY: b.maxY + m, w: size.w, h: size.h };
     if (!placed.value) {
-      // The tree stands on the ground near the bottom and grows taller on screen as paths are
-      // added (heightOnScreen); a big tree reaches past the top and is panned up to.
-      const V = GROWTH.view;
-      const tb = layout.treeBounds;
-      const treeH = -tb.minY + 20;
-      const s = Math.min(V.firstViewMaxScale, Math.max(V.firstViewMinScale, (screenHeightFor(branches.length) * size.h) / treeH));
-      const treeW = (tb.maxX - tb.minX) * s;
-      scale.value = s;
-      // Centered on the crown when it fits across the screen, else on the trunk.
-      tx.value = size.w / 2 - (treeW <= size.w - 24 ? ((tb.minX + tb.maxX) / 2) * s : 0);
-      ty.value = size.h - bottomInset - V.groundFromBottom;
+      const h0 = home();
+      scale.value = h0.s;
+      tx.value = h0.x;
+      ty.value = h0.y;
       placed.value = true;
       settleRef.current();
     }
-  }, [layout, size, bottomInset, bounds, placed, scale, tx, ty, branches.length]);
+  }, [layout, size, bounds, placed, scale, tx, ty, home]);
 
   // Glide to a branch's end when asked (once per request).
   const handledFocus = useRef(0);
@@ -220,24 +254,34 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
               <TreeDrawing layout={layout} images={images} />
               {font && labels.map((l) => <Label key={l.id} label={l} font={font} scale={scale} />)}
             </Group>
+            {/* Paper fades in under the header, so nothing shows behind the title or its button. */}
+            {images.paper && (
+              <Mask
+                mask={
+                  <Rect x={0} y={0} width={size.w} height={topInset + 24}>
+                    <LinearGradient start={vec(0, topInset - 30)} end={vec(0, topInset + 24)} colors={['#000000ff', '#00000000']} />
+                  </Rect>
+                }
+              >
+                <Rect x={0} y={0} width={size.w} height={topInset + 24}>
+                  <ImageShader image={images.paper} tx="repeat" ty="repeat" fit="none" rect={{ x: 0, y: 0, width: 512, height: 512 }} />
+                </Rect>
+              </Mask>
+            )}
           </Canvas>
         </View>
       </GestureDetector>
+      <Pressable
+        testID="whole-tree"
+        accessibilityRole="button"
+        accessibilityLabel={wholeView ? 'Back to close-up' : 'See the whole tree'}
+        onPress={toggleWhole}
+        style={({ pressed }) => [styles.whole, { bottom: bottomInset + 18 }, pressed && { opacity: 0.7 }]}
+      >
+        <Text style={styles.wholeText}>{wholeView ? 'Close-up' : 'Whole tree'}</Text>
+      </Pressable>
     </View>
   );
-}
-
-/** How tall the tree should stand on screen in the first view (fraction of the screen height). */
-export function screenHeightFor(paths: number): number {
-  const pts = GROWTH.view.heightOnScreen;
-  if (paths <= pts[0][0]) return pts[0][1];
-  for (let i = 1; i < pts.length; i++) {
-    const [n1, f1] = pts[i];
-    const [n0, f0] = pts[i - 1];
-    if (paths <= n1) return f0 + ((f1 - f0) * (paths - n0)) / (n1 - n0);
-  }
-  const [nl, fl] = pts[pts.length - 1];
-  return fl + (paths - nl) * GROWTH.view.heightPerPathAfter;
 }
 
 /** Allowed translate range for one axis. The tree can always be moved around, but never lost off screen. */
@@ -367,20 +411,24 @@ const TreeDrawing = memo(function TreeDrawing({
       let i = 0;
       for (const [image, mesh] of byImg) layers.push({ key: `d${d}-${i++}`, image, mesh });
     }
-    // Main limbs over the branches that sprout from them (and under the trunk).
-    const limbImg = new Map<SkImage, Mesh>();
-    const addLimb = (img: SkImage | null, s: Strip) => {
-      if (!img) return;
-      const m = limbImg.get(img) ?? newMesh();
-      limbImg.set(img, m);
-      addStrip(m, s.points, img, wood, s.flip);
-    };
-    for (const l of layout.limbs) {
-      for (const s of l.pieces) addLimb(images.segments[s.variant - 1], s);
-      if (l.tip) addLimb(images.tip, l.tip);
+    // Limbs over the branches that sprout from them: side limbs, then main limbs over those (and
+    // all under the trunk). The lead main limb is drawn with the trunk.
+    for (const main of [false, true]) {
+      const limbImg = new Map<SkImage, Mesh>();
+      const addLimb = (img: SkImage | null, s: Strip) => {
+        if (!img) return;
+        const m = limbImg.get(img) ?? newMesh();
+        limbImg.set(img, m);
+        addStrip(m, s.points, img, wood, s.flip);
+      };
+      for (const l of layout.limbs) {
+        if (l.main !== main || (main && l.id === layout.trunk.lead)) continue;
+        for (const s of l.pieces) addLimb(images.segments[s.variant - 1], s);
+        if (l.tip) addLimb(images.tip, l.tip);
+      }
+      let k = 0;
+      for (const [image, mesh] of limbImg) layers.push({ key: `limb-${main ? 'm' : 's'}${k++}`, image, mesh });
     }
-    let k = 0;
-    for (const [image, mesh] of limbImg) layers.push({ key: `limb-${k++}`, image, mesh });
     return layers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout, images.segments, images.tip]);
@@ -405,29 +453,32 @@ const TreeDrawing = memo(function TreeDrawing({
     // The image's own trunk narrows from base to top; scale each row so the wood is exactly the
     // trunk's width there, tapering into the limbs and on to a fine tip.
     const frac = (f: number) => ART_METRICS.trunkBaseFraction + (ART_METRICS.trunkTopFraction - ART_METRICS.trunkBaseFraction) * f;
-    // One piece of wood: the trunk carries straight on into the crown limb's curve, so there is
-    // no joint at the top; only the fine tip is a separate image.
-    const lead = trunk.leader.filter((st) => st.kind !== 'tip').flatMap((st, i) => (i ? st.points.slice(1) : st.points));
-    const startY = lead.length ? lead[0].y : -Infinity;
-    const path = [...trunk.spine.filter((p) => p.y > startY), ...lead];
+    // One piece of wood: the trunk carries straight on into its lead main limb, so the fork has
+    // no seam; the other main limbs come out from behind it.
+    const lead = layout.limbs.find((l) => l.main && l.id === trunk.lead);
+    const path = lead ? [...trunk.spine, ...lead.spine.slice(1)] : trunk.spine;
     addStrip(m, path, trunkImg, (p, f) => p.t / frac(f) / 2, false, true);
     return m;
-  }, [trunk, trunkImg]);
+  }, [trunk, trunkImg, layout.limbs]);
 
-  // The crown limb the trunk curves into, drawn over the trunk's top.
-  const leaderLayers = useMemo(() => {
-    const byImg = new Map<SkImage, Mesh>();
-    for (const st of trunk.leader) {
-      if (st.kind !== 'tip') continue; // the rest is drawn as part of the trunk
-      const img = images.tip;
-      if (!img) continue;
-      const m = byImg.get(img) ?? newMesh();
-      byImg.set(img, m);
-      addStrip(m, st.points, img, wood, st.flip);
-    }
-    return [...byImg];
+  // The lead limb's fine tip, over the trunk.
+  const leadTip = useMemo(() => {
+    const lead = layout.limbs.find((l) => l.main && l.id === trunk.lead);
+    if (!lead?.tip || !images.tip) return null;
+    const m = newMesh();
+    addStrip(m, lead.tip.points, images.tip, wood, lead.tip.flip);
+    return m;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trunk, images.tip, images.segments]);
+  }, [layout.limbs, trunk, images.tip]);
+
+  const grassBatches = useMemo(
+    () =>
+      byVariant(layout.grass, images.grass.length).map((items, i) => {
+        const img = images.grass[i];
+        return img && items.length ? { img, ...sprites(items, img, ART_METRICS.grassAnchor) } : null;
+      }),
+    [layout, images.grass],
+  );
 
   const leafBatches = useMemo(
     () =>
@@ -467,9 +518,8 @@ const TreeDrawing = memo(function TreeDrawing({
         <WoodMesh key={l.key} mesh={l.mesh} image={l.image} />
       ))}
       {trunkMesh && trunkImg && <WoodMesh mesh={trunkMesh} image={trunkImg} />}
-      {leaderLayers.map(([img, mesh], i) => (
-        <WoodMesh key={`lead${i}`} mesh={mesh} image={img} />
-      ))}
+      {leadTip && images.tip && <WoodMesh mesh={leadTip} image={images.tip} />}
+      {grassBatches.map((b, i) => b && <Atlas key={`g${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
       {leafBatches.map((b, i) => b && <Atlas key={`l${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
       {figBatch && <Atlas image={figBatch.img} sprites={figBatch.sprites} transforms={figBatch.transforms} />}
     </Group>
@@ -492,4 +542,15 @@ function Label({ label, font, scale }: { label: PlacedLabel; font: SkFont; scale
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  whole: {
+    position: 'absolute',
+    left: 20,
+    borderWidth: 1.2,
+    borderColor: colors.inkSoft,
+    borderRadius: 16,
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    backgroundColor: 'rgba(251,248,241,0.92)',
+  },
+  wholeText: { fontFamily: fonts.body, fontSize: 14, color: colors.inkSoft },
 });

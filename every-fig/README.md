@@ -93,24 +93,25 @@ scripts/make-placeholder-art.js
 
 All numbers are in `src/config/growth.ts`.
 
-- **Limbs**: the trunk grows a new main limb on its own about every 8-10 paths, on the lighter
-  side at a random angle. Limbs are structure only (no entries, no label, not tappable) and
-  lengthen and thicken a little with each path on them.
+- **Shape**: an oak or fig. A thick trunk splits, about a third of the way up (the **fork**), into
+  **main limbs** that angle outward: two with the first path, then a third (reaching up through
+  the middle) and for some trees a fourth (wide and low), one every 8-10 paths. After that a
+  **side limb** grows from a main limb every 8-10 paths. Limbs are structure only (no entries, no
+  label, not tappable). Main limbs lengthen with every path that grows from them and a little with
+  the whole tree, so the crown spreads wide.
 - **Branches**: every path is a branch. A new path sprouts from a random point along a limb
-  (favoring limbs and sides with fewer paths), angled up and outward; from the trunk while there
-  are no limbs yet.
+  (favoring limbs and sides with fewer paths): outward and a little flatter than a main limb, or
+  (about 30%) up and inward to fill the middle of the crown; a little steeper than a side limb.
 - **Forks**: only a sub-path (e.g. Baking under Cooking) forks a branch, off its parent path.
-- **Spacing**: attach points on the trunk and on each limb stay at least 1.5 leaf clumps apart.
-  When a new branch would not fit, it goes further up or out and the trunk or limb grows to make
-  room. Limbs also lengthen slowly as the whole tree grows; early limbs spread low, later ones
-  reach up, so the crown stays rounded and widens as it rises.
-- The trunk gets **taller** with every path and entry (new limbs grow near the top) and **thicker**
-  with every branch (mature at about 30, then it keeps going). It tapers into its limbs, which
-  alternate sides and spread evenly up its height. Above the last limb it curves (away from the
-  newest limb) into one more leafy **crown limb** that tapers to a fine tip, drawn as one piece of
-  wood with the trunk so no seam or blunt end shows. Trunk art steps through 5 stages.
-- Everything is placed from stored values and creation order, so older parts never move: the tree
-  at any earlier moment is the same tree cut short (tested), ready for a time lapse.
+- **Spacing**: attach points on each limb (paths and side limbs) stay at least 1.5 leaf clumps
+  apart. When a new branch would not fit, it goes further out and the limb grows to make room.
+- The **trunk** is as tall as half the crown above it (so the fork stays a third of the way up as
+  the tree grows) and **thicker** with every branch (mature at about 30, then it keeps going, no
+  cap). It is drawn as one piece of wood with its most upright main limb, so the fork has no seam;
+  the other main limbs come out from behind it. Trunk art steps through 5 stages.
+- Everything is placed from stored values and creation order, so the tree draws the same way
+  everywhere, and the tree at any earlier moment is the same tree, smaller (tested): each branch
+  and limb keeps its shape and only grows, ready for a time lapse.
 - Each **entry** adds one curved segment (85-115% of the base length). Branches wander in slow
   waves and most end in a curl; wood thickness follows how much grows beyond each point, so limbs
   taper to twigs. The straight hand-drawn images are bent along these curves (Skia meshes).
@@ -120,9 +121,12 @@ All numbers are in `src/config/growth.ts`.
 - **Labels** sit at branch tips, fully on screen, never overlapping each other or any wood
   (`src/tree/labels.ts`, laid out when the view comes to rest). A name that does not fit is hidden:
   the first tap on its branch shows it, the next tap (or tapping a name) opens the path.
-- The view opens with the ground near the bottom and the tree standing a set share of the screen
-  height by path count (`view.heightOnScreen`: 5 paths 35%, 30 paths 60%, 80 paths 90%, then
-  past the top: pan up). It pans in every direction.
+- **Fixed scale**: the tree is drawn at one scale (`view.scale`) at every size, so leaves, grass
+  (fixed-size tufts) and roots stay the same size on screen and only the tree grows taller, wider
+  and thicker. The view opens at that scale, trunk centered, the ground and grass just above the
+  + button; paper fades in under the header, so nothing shows behind the title or its button. A
+  big tree reaches past the screen: pan in any direction, pinch to zoom, or tap **Whole tree** to
+  fit it all on screen (tap again to come back).
 - A branch bears **figs** from `figs.minEntries` (5) entries, one more every 3 entries.
   `figs.minDaysSpan` can require the entries to span some days.
 - Drag to follow branches past the screen edge, pinch to zoom, tap a branch (or its label or figs)

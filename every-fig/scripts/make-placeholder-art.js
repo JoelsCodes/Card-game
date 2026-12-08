@@ -23,6 +23,7 @@ const SPECS = [
   ...[1, 2, 3].map((v) => ({ name: `leaf_${v}.png`, w: 128, h: 128, kind: 'leaf', variant: v })),
   ...[1, 2, 3].map((v) => ({ name: `foliage_cluster_${v}.png`, w: 256, h: 256, kind: 'cluster', variant: v })),
   { name: 'ground.png', w: 768, h: 240, kind: 'ground' },
+  ...[1, 2, 3].map((v) => ({ name: `grass_${v}.png`, w: 128, h: 128, kind: 'grass', variant: v })),
   { name: 'fig.png', w: 128, h: 128, kind: 'fig' },
   { name: 'paper_texture.png', w: 512, h: 512, kind: 'paper' },
 ];
@@ -266,7 +267,7 @@ function draw(spec) {
 
   if (spec.kind === 'ground') {
     // A hand-sketched patch: a light wash that fades into the paper (no hard edge) and a few
-    // ink strokes of grass. The trunk stands at the horizon, 32% down; its roots flare over it.
+    // faint ground lines. The trunk stands at the horizon, 32% down; its roots flare over it.
     const W = c.width, H = c.height, hz = H * 0.32;
     for (let i = 0; i < 9; i++) {
       const x = W / 2 + (R() - 0.5) * W * 0.5, y = hz + 12 + R() * 24;
@@ -279,21 +280,24 @@ function draw(spec) {
       g.fill();
       g.restore();
     }
-    // Grass: small tufts of 2-4 strokes, denser near the trunk, thinning out.
-    for (let i = 0; i < 30; i++) {
-      // Spread across the patch, not hidden behind the trunk and roots in the middle.
-      const side = i % 2 ? 1 : -1;
-      const x = W / 2 + side * W * (0.1 + Math.pow(R(), 1.3) * 0.32), y = hz + 4 + R() * 26;
-      const k = 2 + Math.floor(R() * 3);
-      for (let j = 0; j < k; j++) {
-        const l = 10 + R() * 16, lean = (j - k / 2) * 3 + (R() - 0.5) * 4;
-        ink(() => { g.moveTo(x + j * 2, y); g.quadraticCurveTo(x + j * 2 + lean * 0.3, y - l * 0.6, x + j * 2 + lean, y - l); }, 1.6, 0.75);
-      }
-    }
+    // (Grass is drawn separately, as fixed-size tufts: grass_*.png.)
     // A couple of faint ground lines.
     for (let i = 0; i < 4; i++) {
       const x = W / 2 + (R() - 0.5) * W * 0.5, y = hz + 18 + R() * 26, l = 30 + R() * 50;
       ink(() => { g.moveTo(x, y); g.quadraticCurveTo(x + l / 2, y + (R() - 0.5) * 4, x + l, y); }, 0.8, 0.3);
+    }
+  }
+
+  if (spec.kind === 'grass') {
+    // One ink tuft of grass standing on the bottom center (64, 124 of 128): 3-6 blades.
+    const W = c.width, H = c.height, v = spec.variant || 1;
+    const k = 3 + v;
+    for (let j = 0; j < k; j++) {
+      const x = W / 2 + (j - (k - 1) / 2) * 7 + (R() - 0.5) * 3;
+      const l = H * (0.42 + R() * 0.45), lean = (j - (k - 1) / 2) * 9 + (R() - 0.5) * 10;
+      g.save(); g.strokeStyle = 'rgba(122,160,92,0.55)'; g.lineWidth = 4; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(x, H - 4); g.quadraticCurveTo(x + lean * 0.3, H - 4 - l * 0.6, x + lean, H - 4 - l); g.stroke(); g.restore();
+      ink(() => { g.moveTo(x, H - 4); g.quadraticCurveTo(x + lean * 0.3, H - 4 - l * 0.6, x + lean, H - 4 - l); }, 2.6, 0.8);
     }
   }
 
