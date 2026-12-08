@@ -1,0 +1,151 @@
+/**
+ * On-device store used when no Supabase project is configured (EXPO_PUBLIC_SUPABASE_URL unset).
+ * Good for trying the app, previews and tests. Not synced, not shared.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { randomUUID } from 'expo-crypto';
+import { ART_COUNTS } from '../tree/art';
+import { newSegmentLook } from '../tree/random';
+import type { Branch, BranchOrigin, Entry, NewEntry, Profile, TreeData, Visibility } from '../types';
+import { cleanName, validateNewEntry, type TreeStore } from './store';
+
+const KEY = 'everyfig:local:v1';
+
+interface LocalDb {
+  userId: string;
+  profile: Profile | null;
+  branches: Branch[];
+  entries: Entry[];
+}
+
+export class LocalStore implements TreeStore {
+  readonly mode = 'local' as const;
+  private db: LocalDb | null = null;
+  private clock = 0;
+
+  private async read(): Promise<LocalDb> {
+    if (this.db) return this.db;
+    const raw = await AsyncStorage.getItem(KEY);
+    this.db = raw ? (JSON.parse(raw) as LocalDb) : { userId: randomUUID(), profile: null, branches: [], entries: [] };
+    return this.db;
+  }
+
+  private async write(): Promise<void> {
+    if (this.db) await AsyncStorage.setItem(KEY, JSON.stringify(this.db));
+  }
+
+  /** Strictly increasing timestamps so order is stable even within one millisecond. */
+  private now(): string {
+    this.clock = Math.max(Date.now(), this.clock + 1);
+    return new Date(this.clock).toISOString();
+  }
+
+  async ensureSession(): Promise<string> {
+    return (await this.read()).userId;
+  }
+
+  async loadTree(): Promise<TreeData | null> {
+    const db = await this.read();
+    if (!db.profile?.onboardedAt) return null;
+    const branches = db.branches.map((b) => ({
+      ...b,
+      entryCount: db.entries.filter((e) => e.branchId === b.id).length,
+    }));
+    return { profile: db.profile, branches, segments: db.entries };
+  }
+
+  private newBranch(db: LocalDb, title: string, origin: BranchOrigin): Branch {
+    const t = this.now();
+    const b: Branch = {
+      id: randomUUID(),
+      userId: db.userId,
+      title: cleanName(title),
+      origin,
+      layoutSeed: Math.floor(Math.random() * 2 ** 31),
+      visibility: 'private',
+      entryCount: 0,
+      lastGrownAt: t,
+      createdAt: t,
+    };
+    db.branches.push(b);
+    return b;
+  }
+
+  private newEntry(db: LocalDb, branchId: string, e: NewEntry): Entry {
+    validateNewEntry(e);
+    const entry: Entry = {
+      id: randomUUID(),
+      branchId,
+      kind: e.kind,
+      name: cleanName(e.name),
+      body: e.body?.trim() || null,
+      photoPath: e.photoUri ?? null,
+      photoUrl: e.photoUri ?? null,
+      createdAt: this.now(),
+      ...newSegmentLook(ART_COUNTS.segmentVariants),
+    };
+    db.entries.push(entry);
+    const b = db.branches.find((x) => x.id === branchId);
+    if (b) b.lastGrownAt = entry.createdAt;
+    return entry;
+  }
+
+  async completeOnboarding(name: string, choices: string[], trying: string): Promise<void> {
+    const db = await this.read();
+    db.profile = {
+      id: db.userId,
+      displayName: cleanName(name),
+      treeVisibility: db.profile?.treeVisibility ?? 'private',
+      onboardedAt: this.now(),
+    };
+    for (const c of choices.map(cleanName).filter(Boolean)) {
+      const b = this.newBranch(db, c, 'choice');
+      this.newEntry(db, b.id, { kind: 'note', name: c });
+    }
+    if (cleanName(trying)) {
+      const b = this.newBranch(db, trying, 'trying');
+      this.newEntry(db, b.id, { kind: 'note', name: trying });
+    }
+    await this.write();
+  }
+
+  async createBranch(title: string, first: NewEntry) {
+    validateNewEntry(first);
+    const db = await this.read();
+    const branch = this.newBranch(db, title, 'path');
+    const entry = this.newEntry(db, branch.id, first);
+    await this.write();
+    return { branch: { ...branch, entryCount: 1 }, entry };
+  }
+
+  async addEntry(branchId: string, e: NewEntry): Promise<Entry> {
+    const db = await this.read();
+    if (!db.branches.some((b) => b.id === branchId)) throw new Error('That branch no longer exists.');
+    const entry = this.newEntry(db, branchId, e);
+    await this.write();
+    return entry;
+  }
+
+  async listEntries(branchId: string): Promise<Entry[]> {
+    const db = await this.read();
+    return db.entries.filter((e) => e.branchId === branchId);
+  }
+
+  async setTreeVisibility(v: Visibility): Promise<void> {
+    const db = await this.read();
+    if (db.profile) db.profile.treeVisibility = v;
+    await this.write();
+  }
+
+  async setBranchVisibility(branchId: string, v: Visibility): Promise<void> {
+    const db = await this.read();
+    const b = db.branches.find((x) => x.id === branchId);
+    if (b) b.visibility = v;
+    await this.write();
+  }
+
+  async signOut(): Promise<void> {
+    this.db = null;
+    await AsyncStorage.removeItem(KEY);
+  }
+}

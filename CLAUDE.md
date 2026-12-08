@@ -1,6 +1,6 @@
 # Vanguard's End: notes for Claude
 
-Single-file vanilla-JS card-game PWA. Almost everything is in `index.html` (inline CSS + JS, ~250 KB). No build step, no framework.
+Single-file vanilla-JS card-game PWA. (`every-fig/` is a separate project: an Expo app with its own README and AGENTS.md; the rules below are for the card game.) Almost everything is in `index.html` (inline CSS + JS, ~250 KB). No build step, no framework.
 
 ## Working rules (from the owner)
 - Show a mockup/screenshot before big UI changes; they like to compare options.

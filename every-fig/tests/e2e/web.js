@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+/**
+ * Headless end-to-end check on the web build (phone viewport 390x800), local store mode.
+ *   npx expo export -p web && NODE_PATH=$(npm root -g) node tests/e2e/web.js [outDir]
+ * Walks onboarding, checks the tree, opens a branch, adds entries until a branch bears figs,
+ * then loads a large sample tree. Saves screenshots to outDir (default: tests/e2e/shots).
+ */
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const { chromium } = require('playwright');
+
+const DIST = path.join(__dirname, '..', '..', 'dist');
+const OUT = path.resolve(process.argv[2] || path.join(__dirname, 'shots'));
+fs.mkdirSync(OUT, { recursive: true });
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.ttf': 'font/ttf', '.json': 'application/json', '.ico': 'image/x-icon' };
+function serve() {
+  return new Promise((resolve) => {
+    const srv = http.createServer((req, res) => {
+      let p = path.join(DIST, decodeURIComponent(req.url.split('?')[0]));
+      if (!p.startsWith(DIST) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) p = path.join(DIST, 'index.html');
+      res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream' });
+      fs.createReadStream(p).pipe(res);
+    });
+    srv.listen(0, () => resolve(srv));
+  });
+}
+
+let failures = 0;
+function check(cond, msg) {
+  console.log(`${cond ? 'ok  ' : 'FAIL'} ${msg}`);
+  if (!cond) failures++;
+}
+
+(async () => {
+  const srv = await serve();
+  const base = `http://localhost:${srv.address().port}`;
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2 });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
+  const tid = (id) => page.getByTestId(id);
+
+  await page.goto(base);
+  await tid('name-input').waitFor({ timeout: 30000 });
+  await page.waitForTimeout(400);
+  await shot('1-name');
+  check(await page.getByText("What's your name?").isVisible(), 'step 1 asks for the name');
+  await tid('name-input').fill('Esther');
+  await tid('name-next').click();
+
+  await page.waitForTimeout(1600);
+  await shot('2a-seed-falling');
+  await tid('plant-next').waitFor({ timeout: 10000 });
+  await page.waitForTimeout(700);
+  await shot('2b-sprouted');
+  check(await page.getByText('Hello, Esther.').isVisible(), 'seed screen greets by name');
+  await tid('plant-next').click();
+
+  await tid('choice-input').waitFor();
+  for (const c of ['Poet', 'Editor in New York', 'Professor']) {
+    await tid('choice-input').fill(c);
+    await tid('choice-add').click();
+  }
+  await tid('choice-input').fill('Traveling to Europe'); // left in the box: still counts
+  await shot('3-choices');
+  await tid('choices-next').click();
+
+  await tid('trying-input').waitFor();
+  await tid('trying-input').fill('Learning shorthand');
+  await shot('4-trying');
+  await tid('trying-finish').click();
+
+  await tid('add-button').waitFor({ timeout: 10000 });
+  await page.waitForTimeout(1200);
+  await shot('5-tree-new');
+  check(await page.getByText("Esther's tree").isVisible(), 'lands on the tree');
+  check(await page.getByText('5 branches · 5 entries').isVisible(), '4 choices + 1 trying = 5 branches, one entry each');
+
+  // Add to an existing path 5 times so it bears a fig, then a new path.
+  for (let i = 1; i <= 5; i++) {
+    await tid('add-button').click();
+    await tid('entry-name').waitFor();
+    await page.getByRole('radio', { name: 'Learning shorthand' }).click();
+    if (i === 3) await tid('kind-journal').click();
+    await tid('entry-name').fill(`Lesson ${i}`);
+    if (i === 3) await tid('entry-body').fill('Gregg outlines are starting to make sense.');
+    if (i === 1) await shot('6-add-entry');
+    await tid('entry-save').click();
+    await tid('add-button').waitFor();
+  }
+  await tid('add-button').click();
+  await tid('entry-name').waitFor();
+  await tid('path-title').fill('Beekeeping');
+  await tid('entry-name').fill('First hive inspection');
+  await tid('entry-save').click();
+  await tid('add-button').waitFor();
+  await page.waitForTimeout(1200);
+  await shot('7-tree-grown');
+  check(await page.getByText('6 branches · 11 entries').isVisible(), 'new path adds a branch; adding to a path lengthens it');
+
+  // Drag left/right to follow a branch.
+  await page.mouse.move(200, 400);
+  await page.mouse.down();
+  await page.mouse.move(380, 420, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  await shot('8-dragged');
+
+  // Open the shorthand branch page directly (tapping is checked on the big tree below).
+  const db = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
+  const shorthand = db.branches.find((b) => b.title === 'Learning shorthand');
+  await page.goto(`${base}/branch/${shorthand.id}`);
+  await page.getByText('Lesson 5').waitFor({ timeout: 15000 });
+  await shot('9-branch');
+  check(await page.getByText('6 entries · bearing 1 fig').isVisible(), 'branch with 6 entries bears a fig');
+  check(await page.getByText('Gregg outlines are starting to make sense.').isVisible(), 'journal text shows on the branch');
+
+  // A big, long-lived tree: 32 branches, ~260 entries, to check the mature trunk and panning.
+  await page.evaluate(() => {
+    const db = JSON.parse(localStorage.getItem('everyfig:local:v1'));
+    const words = ['Pottery', 'Running', 'Spanish', 'Choir', 'Night school', 'Gardening', 'Baking bread', 'Chess', 'Sailing', 'Watercolor', 'Volunteering', 'Climbing', 'Poetry readings', 'Cello', 'Sourdough', 'Birdwatching', 'Woodwork', 'Novel draft', 'Photography', 'Swimming', 'Calligraphy', 'Dance', 'Astronomy', 'Hiking', 'Knitting', 'Podcasting'];
+    let t = Date.parse('2026-01-01T00:00:00Z');
+    let seed = 7;
+    const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (const w of words) {
+      const id = 'b-' + w;
+      db.branches.push({ id, userId: db.userId, title: w, origin: 'path', layoutSeed: Math.floor(r() * 1e9), visibility: 'private', entryCount: 0, lastGrownAt: new Date(t).toISOString(), createdAt: new Date((t += 3600e3)).toISOString() });
+      const n = 1 + Math.floor(r() * r() * 22);
+      for (let k = 0; k < n; k++) {
+        db.entries.push({ id: `${id}-${k}`, branchId: id, kind: 'note', name: `${w} ${k + 1}`, body: null, photoPath: null, createdAt: new Date((t += 60e3)).toISOString(), segmentVariant: 1 + Math.floor(r() * 6), segmentScale: 0.85 + r() * 0.3, segmentAngle: r() * 8 - 4 });
+      }
+    }
+    localStorage.setItem('everyfig:local:v1', JSON.stringify(db));
+  });
+  await page.goto(base);
+  await tid('add-button').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(1500);
+  await shot('10-mature-tree');
+  const meta = await page.getByText(/32 branches/).textContent();
+  check(!!meta, `mature tree loads (${meta})`);
+
+  // Tap on a branch opens it: find a point on screen that hits a branch by sampling.
+  let opened = false;
+  for (const [x, y] of [[120, 500], [270, 500], [110, 420], [280, 420], [130, 600], [260, 600], [100, 360], [290, 360]]) {
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(500);
+    if (await page.getByTestId('add-to-branch').isVisible().catch(() => false)) {
+      opened = true;
+      await shot('11-tapped-branch');
+      break;
+    }
+  }
+  check(opened, 'tapping a branch opens its entries');
+
+  check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
+  await browser.close();
+  srv.close();
+  console.log(failures ? `${failures} check(s) failed` : 'all checks passed');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

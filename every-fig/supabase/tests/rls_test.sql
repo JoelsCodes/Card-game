@@ -1,0 +1,142 @@
+-- RLS and behaviour checks. Every check raises an exception on failure.
+\set ON_ERROR_STOP on
+set client_min_messages = warning;
+
+-- Two users: Ana and Ben.
+insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('00000000-0000-0000-0000-00000000000b');
+
+create or replace function pg_temp.as_user(u text) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claim.sub', u, false);
+  execute 'set role authenticated';
+end $$;
+create or replace function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
+begin
+  if not ok then raise exception 'FAILED: %', what; end if;
+  raise notice 'ok   %', what;
+end $$;
+set client_min_messages = notice;
+
+-- Ana onboards.
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select public.complete_onboarding('Ana', array['Poet', ' Editor ', ''], 'Learning shorthand');
+select pg_temp.check((select count(*) from branches) = 3, 'onboarding: 2 choices + 1 trying = 3 branches (blank skipped)');
+select pg_temp.check((select count(*) from entries) = 3, 'onboarding: each branch starts with one entry');
+select pg_temp.check((select entry_count from branches where title = 'Editor') = 1, 'entry_count trigger + titles trimmed');
+select pg_temp.check((select origin from branches where title = 'Learning shorthand') = 'trying', 'trying branch is marked');
+select pg_temp.check((select bool_and(segment_variant between 1 and 6 and segment_scale between 0.85 and 1.15) from entries), 'segment look picked in range');
+
+-- An entry needs a name; a photo entry needs a photo.
+do $$ begin
+  begin
+    insert into entries (branch_id, user_id, kind, name) select id, auth.uid(), 'note', '   ' from branches limit 1;
+    raise exception 'FAILED: blank name accepted';
+  exception when check_violation then raise notice 'ok   entries must have a name';
+  end;
+  begin
+    insert into entries (branch_id, user_id, kind, name) select id, auth.uid(), 'photo', 'Pic' from branches limit 1;
+    raise exception 'FAILED: photo without photo_path accepted';
+  exception when check_violation then raise notice 'ok   photo entries need a photo';
+  end;
+end $$;
+
+-- Ben onboards and cannot see Ana's private tree.
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+select public.complete_onboarding('Ben', array['Chef'], 'Running');
+select pg_temp.check((select count(*) from branches) = 2, 'Ben sees only his own branches');
+select pg_temp.check((select count(*) from profiles) = 1, 'Ben cannot see Ana''s private profile');
+select pg_temp.check((select count(*) from feed_items) = 0, 'feed is empty while everything is private');
+
+-- Ben cannot write to Ana's branch.
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+do $$ declare ana_branch uuid; begin
+  reset role;
+  select id into ana_branch from branches where title = 'Poet';
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+  set role authenticated;
+  begin
+    insert into entries (branch_id, user_id, kind, name) values (ana_branch, auth.uid(), 'note', 'sneaky');
+    raise exception 'FAILED: Ben wrote to Ana''s branch';
+  exception when raise_exception then
+    if sqlerrm like 'FAILED%' then raise; end if;
+    raise notice 'ok   cannot add to someone else''s branch (%)', sqlerrm;
+  end;
+end $$;
+
+-- Ana shares one branch.
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+update branches set visibility = 'shared' where title = 'Poet';
+select pg_temp.check((select shared_at is not null from branches where title = 'Poet'), 'shared_at stamped');
+
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+select pg_temp.check((select count(*) from branches where user_id <> auth.uid()) = 1, 'Ben sees exactly Ana''s shared branch');
+select pg_temp.check((select count(*) from entries where user_id <> auth.uid()) = 1, 'Ben sees that branch''s entries only');
+select pg_temp.check((select display_name from profiles where id <> auth.uid()) = 'Ana', 'Ana''s name is visible next to her shared branch');
+select pg_temp.check((select count(*) from feed_items where item_kind = 'branch') = 1, 'shared branch is in the feed');
+update branches set title = 'hacked' where title = 'Poet';
+select pg_temp.check((select title from branches where user_id <> auth.uid()) = 'Poet', 'Ben cannot edit Ana''s shared branch');
+
+-- Ana shares her whole tree.
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+update profiles set tree_visibility = 'shared';
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+select pg_temp.check((select count(*) from branches where user_id <> auth.uid()) = 3, 'shared tree shows all of Ana''s branches');
+select pg_temp.check((select count(*) from feed_items where item_kind = 'tree') = 1, 'shared tree is in the feed');
+
+-- Follows.
+insert into follows (follower_id, followee_id) values (auth.uid(), '00000000-0000-0000-0000-00000000000a');
+select pg_temp.check((select count(*) from follows) = 1, 'Ben follows Ana');
+do $$ begin
+  begin
+    insert into follows (follower_id, followee_id) values ('00000000-0000-0000-0000-00000000000a', auth.uid());
+    raise exception 'FAILED: followed on someone else''s behalf';
+  exception when insufficient_privilege then raise notice 'ok   cannot create a follow for someone else';
+  end;
+end $$;
+
+-- Photo storage: own folder only; quota is unlimited until set.
+insert into storage.objects (bucket_id, name, metadata) values ('entry-photos', auth.uid() || '/p1.jpg', '{"size": 1000}');
+select pg_temp.check(true, 'upload to own folder allowed');
+do $$ begin
+  begin
+    insert into storage.objects (bucket_id, name, metadata) values ('entry-photos', '00000000-0000-0000-0000-00000000000a/x.jpg', '{"size": 1}');
+    raise exception 'FAILED: uploaded into someone else''s folder';
+  exception when insufficient_privilege then raise notice 'ok   cannot upload into another user''s folder';
+  end;
+end $$;
+reset role;
+insert into photo_limits (user_id, max_photos) values ('00000000-0000-0000-0000-00000000000b', 1);
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+do $$ begin
+  begin
+    insert into storage.objects (bucket_id, name, metadata) values ('entry-photos', auth.uid() || '/p2.jpg', '{"size": 1000}');
+    raise exception 'FAILED: quota not enforced';
+  exception when insufficient_privilege then raise notice 'ok   photo quota is enforced once a limit is set';
+  end;
+end $$;
+select pg_temp.check((select count(*) from storage.objects) = 1, 'Ben sees his own photo only');
+
+-- Ana's photo on her shared tree is visible to Ben; a private one would not be.
+reset role;
+insert into storage.objects (bucket_id, name, metadata) values ('entry-photos', '00000000-0000-0000-0000-00000000000a/e1.jpg', '{"size": 5}');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+insert into entries (branch_id, user_id, kind, name, photo_path)
+  select id, auth.uid(), 'photo', 'Reading night', '00000000-0000-0000-0000-00000000000a/e1.jpg' from branches where title = 'Poet';
+update profiles set tree_visibility = 'private';
+update branches set visibility = 'private';
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+select pg_temp.check((select count(*) from storage.objects where name like '00000000-0000-0000-0000-00000000000a/%') = 0, 'private photo hidden from others');
+reset role;
+update branches set visibility = 'shared' where title = 'Poet';
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+select pg_temp.check((select count(*) from storage.objects where name like '00000000-0000-0000-0000-00000000000a/%') = 1, 'photo on a shared branch is visible');
+select pg_temp.check((select count(*) from profiles where id <> auth.uid()) = 1, 'Ana visible again via shared branch');
+select pg_temp.check((select count(*) from feed_items) = 1, 'feed lists only what is shared now');
+\warn all RLS checks passed

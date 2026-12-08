@@ -1,0 +1,113 @@
+# Every Fig
+
+Inspired by the fig tree in Sylvia Plath's *The Bell Jar*, but flipped: you don't have to
+choose one life. Every path you try becomes a branch on your own tree, and nothing you've
+tried ever withers.
+
+React Native + Expo (SDK 58, Expo Router), React Native Skia for the tree, Supabase for
+accounts, data and photos.
+
+![Onboarding](docs/preview-onboarding.png)
+![Tree](docs/preview-tree.png)
+
+*Previews are from the web build in a 390x800 headless browser with placeholder art.*
+
+## Run it
+
+```bash
+npm install                 # also copies Skia's canvaskit.wasm into public/ for web
+cp .env.example .env.local  # optional: add Supabase keys (see below)
+npx expo start              # needs a development build (Skia, Reanimated): npx expo run:ios|android
+```
+
+Without Supabase keys the app runs on an on-device **local store** (no accounts, no sync,
+no sharing), which is handy for trying it out and for tests.
+
+### Supabase
+
+1. Create a project, enable **Anonymous sign-ins** (Authentication > Sign In / Providers).
+   Everyone starts anonymous; linking an email later keeps their tree.
+2. Apply `supabase/migrations/*.sql` (`supabase db push`, or paste into the SQL editor).
+3. Put the project URL and publishable (anon) key in `.env.local`.
+
+## Project layout
+
+```
+src/
+  app/                      Expo Router screens
+    _layout.tsx             fonts, gesture root, TreeProvider, stack
+    index.tsx               routes to onboarding or the tree
+    onboarding/             1 name · 2 seed planting · 3 choices · 4 something new
+    tree.tsx                the tree, share toggle, + button
+    add.tsx                 add an entry (note / photo / journal) to a new or existing path
+    branch/[id].tsx         a branch's entries, share this branch
+  tree/
+    layout.ts               PURE layout: branches + entries -> geometry, hit testing
+    layout.test.ts          unit tests (node --test)
+    TreeCanvas.tsx          Skia drawing, pan / pinch / tap
+    art.ts                  art manifest + drawing conventions
+    random.ts               seeded randomness
+  config/growth.ts          every growth number (fig threshold, trunk, branches, zoom)
+  data/
+    store.ts                TreeStore interface
+    supabaseStore.ts        Supabase implementation
+    localStore.ts           on-device implementation (no keys configured)
+    TreeProvider.tsx        React context: useTree()
+  components/               paper page, ink buttons/inputs, seed-planting animation
+assets/tree/                tree art (placeholders now; see its README)
+supabase/migrations/        schema, RLS, storage, feed view, onboarding RPC
+supabase/tests/             Postgres-level RLS checks (run.sh)
+tests/e2e/web.js            headless walk-through on the web build
+scripts/make-placeholder-art.js
+```
+
+## Data model
+
+| Table | What it holds |
+|---|---|
+| `profiles` | one per user: `display_name`, `tree_visibility` (private / shared), `onboarded_at` |
+| `branches` | a path: `title`, `origin` (choice / trying / path), `layout_seed`, `visibility`, `entry_count`, `last_grown_at` |
+| `entries` | one segment each: `kind` (note / photo / journal), `name` (required), `body`, `photo_path`, and the segment's look: `segment_variant`, `segment_scale` (0.85-1.15), `segment_angle` (degrees) |
+| `follows` | `follower_id` -> `followee_id` |
+| `photo_limits`, `default_photo_limits` | per-user photo quota; no row / null = unlimited |
+| `feed_items` (view) | shared trees and shared branches, with owner name and growth stats |
+
+- **Private by default.** RLS lets others read a branch only if it is shared or the whole tree is.
+- The segment's random look is chosen **once** when the entry is saved and stored, so the tree
+  looks identical on every device and never shuffles.
+- There is no decay state anywhere: branches never wither.
+- Photos live in the private `entry-photos` bucket at `{user_id}/{entry_id}.jpg`. The upload
+  policy calls `photo_quota_ok()`; to limit storage later, set `default_photo_limits` or add a
+  `photo_limits` row. No payments or ads.
+- `complete_onboarding(name, choices[], trying)` creates the profile, starting branches and their
+  first entries in one transaction.
+
+## How the tree grows
+
+All numbers are in `src/config/growth.ts`.
+
+- A **new path** is a new branch off the trunk, alternating sides, older branches lower.
+- Each **entry** adds one segment: a random segment image, 85-115% of the base length, bent a few
+  degrees. Leaves appear here and there (chosen from the entry id, so they never move).
+- The trunk gets **taller** with every entry and every branch, and **thicker** with every branch,
+  looking mature at about 30 branches (`trunk.matureBranches`). Trunk art steps through 5 stages.
+- A branch bears **figs** from `figs.minEntries` (5) entries, one more every 3 entries.
+  `figs.minDaysSpan` can require the entries to span some days.
+- Drag to follow branches past the screen edge, pinch to zoom, tap a branch (or its label or figs)
+  to open its entries.
+
+## Tests
+
+```bash
+npm run typecheck
+npm test                                              # layout unit tests
+npx expo export -p web && NODE_PATH=$(npm root -g) node tests/e2e/web.js   # headless walk-through
+supabase/tests/run.sh                                 # schema + RLS on a throwaway Postgres
+```
+
+## Not built yet
+
+- Feed screen and follow buttons (schema, RLS and the `feed_items` view are in place).
+- Email sign-in / linking an email to the anonymous account.
+- Editing or deleting entries.
+- Payments and ads (intentionally left out).
