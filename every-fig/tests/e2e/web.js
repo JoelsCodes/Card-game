@@ -155,11 +155,32 @@ function check(cond, msg) {
   const meta = await page.getByText(/33 branches/).textContent();
   check(!!meta, `mature tree loads (${meta})`);
 
+  // The view pans up, down, left and right (even though the whole tree fits).
+  const moved = [];
+  for (const [dx, dy] of [[90, 0], [-180, 0], [90, 120], [0, -240]]) {
+    const before = await page.screenshot();
+    await page.mouse.move(195, 420);
+    await page.mouse.down();
+    await page.mouse.move(195 + dx, 420 + dy, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(700);
+    moved.push(!before.equals(await page.screenshot()));
+  }
+  check(moved.every(Boolean), 'the view pans left, right, up and down');
+  await page.goto(base);
+  await tid('add-button').waitFor({ timeout: 20000 });
+  await page.waitForTimeout(1500);
+
   // Tap on a branch opens it: find a point on screen that hits a branch by sampling.
   let opened = false;
   for (const [x, y] of [[120, 500], [270, 500], [110, 420], [280, 420], [130, 600], [260, 600], [100, 360], [290, 360]]) {
+    // The first tap on a branch whose name is hidden shows the name; the next tap opens it.
     await page.mouse.click(x, y);
     await page.waitForTimeout(500);
+    if (!(await page.getByTestId('add-to-branch').isVisible().catch(() => false))) {
+      await page.mouse.click(x, y);
+      await page.waitForTimeout(500);
+    }
     if (await page.getByTestId('add-to-branch').isVisible().catch(() => false)) {
       opened = true;
       await shot('11-tapped-branch');

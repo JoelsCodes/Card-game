@@ -100,16 +100,24 @@ All numbers are in `src/config/growth.ts`.
   (favoring limbs and sides with fewer paths), angled up and outward; from the trunk while there
   are no limbs yet.
 - **Forks**: only a sub-path (e.g. Baking under Cooking) forks a branch, off its parent path.
+- **Spacing**: attach points on the trunk and on each limb stay at least 1.5 leaf clumps apart.
+  When a new branch would not fit, it goes further up or out and the trunk or limb grows to make
+  room. Limbs also lengthen slowly as the whole tree grows; early limbs spread low, later ones
+  reach up, so the crown stays rounded and widens as it rises.
 - The trunk gets **taller** with every path and entry (new limbs grow near the top) and **thicker**
-  with every branch (mature at about 30, then it keeps going). Trunk art steps through 5 stages.
+  with every branch (mature at about 30, then it keeps going). It tapers into its limbs and ends
+  in a fine tip inside the crown. Trunk art steps through 5 stages.
 - Everything is placed from stored values and creation order, so older parts never move: the tree
   at any earlier moment is the same tree cut short (tested), ready for a time lapse.
 - Each **entry** adds one curved segment (85-115% of the base length). Branches wander in slow
   waves and most end in a curl; wood thickness follows how much grows beyond each point, so limbs
   taper to twigs. The straight hand-drawn images are bent along these curves (Skia meshes).
-- **Foliage** never hides the branches: leaves sit along the outer wood and fan around the tips,
-  with soft watercolor washes *behind* the wood. More branches = a fuller head of leaves.
-- Path names keep a readable size on screen; on crowded trees they appear as you zoom in.
+- **Foliage** never hides the branches: leaves along the outer wood and around the tips, and
+  loose hand-inked leaf clusters (faded greens, crisp edges) *behind* the wood, with gaps.
+- **Labels** sit at branch tips, fully on screen, never overlapping each other or any wood
+  (`src/tree/labels.ts`, laid out when the view comes to rest). A name that does not fit is hidden:
+  the first tap on its branch shows it, the next tap (or tapping a name) opens the path.
+- The view opens zoomed to fit the whole tree and pans in every direction.
 - A branch bears **figs** from `figs.minEntries` (5) entries, one more every 3 entries.
   `figs.minDaysSpan` can require the entries to span some days.
 - Drag to follow branches past the screen edge, pinch to zoom, tap a branch (or its label or figs)

@@ -33,10 +33,12 @@ import {
   useCompetingGestures,
   useTapGesture,
 } from 'react-native-gesture-handler';
-import { Extrapolation, interpolate, useDerivedValue, useSharedValue, withDecay, withTiming, Easing, type SharedValue } from 'react-native-reanimated';
+import { useDerivedValue, useSharedValue, withDecay, withTiming, Easing, type SharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { GROWTH } from '../config/growth';
 import type { Branch, EntrySegment, Limb } from '../types';
 import { ART_COUNTS, ART_METRICS, useTreeImages, type TreeImages } from './art';
+import { labelAt, placeLabels, woodDots, type PlacedLabel } from './labels';
 import { hitTestBranch, layoutTree, type SpinePoint, type SpriteGeom, type Strip, type TreeLayout } from './layout';
 
 interface Props {
@@ -50,12 +52,14 @@ interface Props {
   bottomInset?: number;
 }
 
+const LABEL_SIZE = 16;
 const LABEL_FONT = require('@expo-google-fonts/eb-garamond/400Regular_Italic/EBGaramond_400Regular_Italic.ttf');
 
 export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bottomInset = 0 }: Props) {
   const images = useTreeImages();
-  const font = useFont(LABEL_FONT, 17);
+  const font = useFont(LABEL_FONT, LABEL_SIZE);
   const layout = useMemo(() => layoutTree({ limbs, branches, segments }, ART_COUNTS), [limbs, branches, segments]);
+  const dots = useMemo(() => woodDots(layout), [layout]);
   const [size, setSize] = useState({ w: 0, h: 0 });
 
   const tx = useSharedValue(0);
@@ -65,30 +69,55 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
   const bounds = useSharedValue({ minX: 0, maxX: 0, minY: 0, maxY: 0, w: 0, h: 0 });
   const placed = useSharedValue(false);
 
+  // Labels are laid out on screen whenever the view comes to rest.
+  const [labels, setLabels] = useState<PlacedLabel[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const settle = useCallback(() => {
+    if (!font || !size.w) return;
+    const V = GROWTH.view;
+    setLabels(
+      placeLabels({
+        layout,
+        dots,
+        cam: { tx: tx.value, ty: ty.value, s: scale.value },
+        view: { w: size.w, h: size.h, top: V.labelTopInset, bottom: Math.max(V.labelBottomInset, bottomInset + 70) },
+        measure: (t) => font.getTextWidth(t),
+        fontSize: LABEL_SIZE,
+        selected,
+        prefer: focus ? [focus.branchId] : [],
+        pad: V.labelPadding,
+      }),
+    );
+  }, [font, size, layout, dots, tx, ty, scale, selected, focus, bottomInset]);
+  const settleRef = useRef(settle);
+  settleRef.current = settle;
+  const settleSoon = useCallback(() => settleRef.current(), []);
+  useEffect(() => settle(), [settle]);
+
   const onLayout = useCallback((e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
     setSize({ w: width, h: height });
   }, []);
 
-  // Keep the pan limits in step with the tree, and place the camera the first time.
+  // Keep the pan limits in step with the tree, and open zoomed to fit the whole tree.
   useEffect(() => {
     if (!size.w || !size.h) return;
     const m = GROWTH.view.margin;
     const b = layout.bounds;
-    bounds.value = { minX: b.minX - m, maxX: b.maxX + m, minY: b.minY - m, maxY: b.maxY + bottomInset / 0.6, w: size.w, h: size.h };
+    bounds.value = { minX: b.minX - m, maxX: b.maxX + m, minY: b.minY - m, maxY: b.maxY + m, w: size.w, h: size.h };
     if (!placed.value) {
-      // First view: the whole tree if it fits; otherwise its top, where the newest branches grow.
-      const top = 130; // room for the header
+      const top = 110; // room for the header
       const tb = layout.treeBounds;
-      const treeW = Math.max(-tb.minX, tb.maxX) * 2;
+      const treeW = tb.maxX - tb.minX;
       const treeH = tb.maxY - tb.minY;
-      const room = size.h - bottomInset - top;
-      const fit = Math.min((size.w - 24) / treeW, room / treeH);
+      const room = size.h - bottomInset - top - 20;
+      const fit = Math.min((size.w - 32) / treeW, room / treeH);
       const s = Math.min(GROWTH.view.firstViewMaxScale, Math.max(GROWTH.view.firstViewMinScale, fit));
       scale.value = s;
-      tx.value = size.w / 2;
-      ty.value = fit >= s ? top + (room - treeH * s) / 2 - tb.minY * s : top - tb.minY * s;
+      tx.value = size.w / 2 - ((tb.minX + tb.maxX) / 2) * s;
+      ty.value = top + (room - treeH * s) / 2 - tb.minY * s;
       placed.value = true;
+      settleRef.current();
     }
   }, [layout, size, bottomInset, bounds, placed, scale, tx, ty]);
 
@@ -104,8 +133,10 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
     handledFocus.current = focus.at;
     const cfg = { duration: 900, easing: Easing.inOut(Easing.cubic) };
     tx.value = withTiming(targetX, cfg);
-    ty.value = withTiming(targetY, cfg);
-  }, [focus, layout, size, scale, tx, ty, bounds]);
+    ty.value = withTiming(targetY, cfg, (done) => {
+      if (done) scheduleOnRN(settleSoon);
+    });
+  }, [focus, layout, size, scale, tx, ty, bounds, settleSoon]);
 
   const pan = usePanGesture({
     minDistance: 6,
@@ -120,7 +151,9 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
       const b = bounds.value;
       const s = scale.value;
       tx.value = withDecay({ velocity: e.velocityX, clamp: axisRange(b.minX, b.maxX, b.w, s) });
-      ty.value = withDecay({ velocity: e.velocityY, clamp: axisRange(b.minY, b.maxY, b.h, s) });
+      ty.value = withDecay({ velocity: e.velocityY, clamp: axisRange(b.minY, b.maxY, b.h, s) }, () => {
+        scheduleOnRN(settleSoon);
+      });
     },
   });
 
@@ -135,15 +168,31 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
       tx.value = clampAxis(e.focalX - (e.focalX - tx.value) * k, b.minX, b.maxX, b.w, next);
       ty.value = clampAxis(e.focalY - (e.focalY - ty.value) * k, b.minY, b.maxY, b.h, next);
     },
+    onDeactivate: () => {
+      'worklet';
+      scheduleOnRN(settleSoon);
+    },
   });
 
   const handleTap = useCallback(
     (x: number, y: number) => {
-      const s = scale.value;
-      const id = hitTestBranch(layout, (x - tx.value) / s, (y - ty.value) / s, 18 / s);
-      if (id) onBranchPress?.(id);
+      const cam = { tx: tx.value, ty: ty.value, s: scale.value };
+      // A label opens its path.
+      const onLabel = labelAt(labels, cam, LABEL_SIZE, x, y);
+      if (onLabel) {
+        onBranchPress?.(onLabel);
+        return;
+      }
+      const id = hitTestBranch(layout, (x - cam.tx) / cam.s, (y - cam.ty) / cam.s, 18 / cam.s);
+      if (!id) {
+        setSelected(null);
+        return;
+      }
+      // A branch whose name is showing opens; otherwise the first tap shows its name.
+      if (labels.some((l) => l.id === id)) onBranchPress?.(id);
+      else setSelected(id);
     },
-    [layout, onBranchPress, scale, tx, ty],
+    [labels, layout, onBranchPress, scale, tx, ty],
   );
 
   const tap = useTapGesture({
@@ -167,7 +216,8 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
               </Rect>
             )}
             <Group transform={transform}>
-              <TreeDrawing layout={layout} images={images} font={font} scale={scale} />
+              <TreeDrawing layout={layout} images={images} />
+              {font && labels.map((l) => <Label key={l.id} label={l} font={font} scale={scale} />)}
             </Group>
           </Canvas>
         </View>
@@ -176,12 +226,12 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
   );
 }
 
-/** Allowed translate range for one axis, so the tree can't be dragged out of view. */
+/** Allowed translate range for one axis. The tree can always be moved around, but never lost off screen. */
 function axisRange(min: number, max: number, viewport: number, s: number): [number, number] {
   'worklet';
-  const lo = viewport - max * s;
-  const hi = -min * s;
-  return lo <= hi ? [lo, hi] : [(lo + hi) / 2, (lo + hi) / 2];
+  const lo = viewport - max * s; // right/bottom edge of content at the viewport edge
+  const hi = -min * s; // left/top edge of content at 0
+  return lo <= hi ? [lo, hi] : [hi, lo];
 }
 
 function clampAxis(v: number, min: number, max: number, viewport: number, s: number): number {
@@ -204,7 +254,7 @@ const newMesh = (): Mesh => ({ vertices: [], textures: [], indices: [] });
  * Adds a strip of wood: the image's length runs along `pts`, its height across.
  * `halfWidth(p)` is half the drawn image height at that point.
  */
-function addStrip(mesh: Mesh, pts: SpinePoint[], img: SkImage, halfWidth: (p: SpinePoint) => number, flip: boolean, uAcross = false) {
+function addStrip(mesh: Mesh, pts: SpinePoint[], img: SkImage, halfWidth: (p: SpinePoint, f: number) => number, flip: boolean, uAcross = false) {
   if (pts.length < 2) return;
   const W = img.width();
   const H = img.height();
@@ -216,7 +266,7 @@ function addStrip(mesh: Mesh, pts: SpinePoint[], img: SkImage, halfWidth: (p: Sp
   }
   const base = mesh.vertices.length;
   pts.forEach((p, j) => {
-    const w = halfWidth(p);
+    const w = halfWidth(p, total > 0 ? along[j] / total : 0);
     // Normal to the travel direction: "left" of travel.
     const nx = Math.sin(p.h);
     const ny = -Math.cos(p.h);
@@ -276,13 +326,9 @@ function byVariant(items: SpriteGeom[], n: number): SpriteGeom[][] {
 const TreeDrawing = memo(function TreeDrawing({
   layout,
   images,
-  font,
-  scale,
 }: {
   layout: TreeLayout;
   images: TreeImages;
-  font: SkFont | null;
-  scale: SharedValue<number>;
 }) {
   const { trunk } = layout;
   const wood = (p: SpinePoint) => p.t / ART_METRICS.woodFraction / 2;
@@ -342,8 +388,10 @@ const TreeDrawing = memo(function TreeDrawing({
   const trunkMesh = useMemo(() => {
     if (!trunkImg) return null;
     const m = newMesh();
-    const half = trunk.baseWidth / ART_METRICS.trunkBaseFraction / 2;
-    addStrip(m, trunk.spine, trunkImg, () => half, false, true);
+    // The image's own trunk narrows from base to top; scale each row so the wood is exactly the
+    // trunk's width there, tapering into the limbs and on to a fine tip.
+    const frac = (f: number) => ART_METRICS.trunkBaseFraction + (ART_METRICS.trunkTopFraction - ART_METRICS.trunkBaseFraction) * f;
+    addStrip(m, trunk.spine, trunkImg, (p, f) => p.t / frac(f) / 2, false, true);
     return m;
   }, [trunk, trunkImg]);
 
@@ -363,13 +411,13 @@ const TreeDrawing = memo(function TreeDrawing({
       }),
     [layout, images.leaves],
   );
-  const washBatches = useMemo(
+  const clusterBatches = useMemo(
     () =>
-      byVariant(layout.washes, images.washes.length).map((items, i) => {
-        const img = images.washes[i];
+      byVariant(layout.clusters, images.clusters.length).map((items, i) => {
+        const img = images.clusters[i];
         return img && items.length ? { img, ...sprites(items, img, { x: 64, y: 64 }) } : null;
       }),
-    [layout, images.washes],
+    [layout, images.clusters],
   );
   const figBatch = useMemo(() => {
     const all = layout.branches.flatMap((b) => b.figs);
@@ -377,14 +425,11 @@ const TreeDrawing = memo(function TreeDrawing({
   }, [layout, images.fig]);
 
   const g = layout.ground;
-  const V = GROWTH.view;
-  const fadeOut = Math.min(V.labelFadeMax, V.labelFadeOutScale + V.labelFadePerPath * layout.branches.length);
-  const fade: [number, number] = [fadeOut, fadeOut + V.labelFadeRange];
   return (
     <Group>
-      {/* Soft green air behind the crown. The branches stay in front, first and foremost. */}
-      <Group opacity={GROWTH.foliage.washOpacity}>
-        {washBatches.map((b, i) => b && <Atlas key={`w${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
+      {/* Loose leaf clusters behind the wood. The branches stay in front, first and foremost. */}
+      <Group opacity={GROWTH.foliage.clusterOpacity}>
+        {clusterBatches.map((b, i) => b && <Atlas key={`c${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
       </Group>
       {images.ground && (
         <Image image={images.ground} x={-g.width / 2} y={-g.height * ART_METRICS.groundHorizon} width={g.width} height={g.height} fit="fill" />
@@ -399,43 +444,20 @@ const TreeDrawing = memo(function TreeDrawing({
       {leaderMesh && images.tip && <WoodMesh mesh={leaderMesh} image={images.tip} />}
       {leafBatches.map((b, i) => b && <Atlas key={`l${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
       {figBatch && <Atlas image={figBatch.img} sprites={figBatch.sprites} transforms={figBatch.transforms} />}
-      <Group>{font && layout.branches.map((br) => <Label key={br.id} title={br.title} label={br.label} font={font} scale={scale} fade={fade} />)}</Group>
     </Group>
   );
 });
 
-/**
- * A path's name. Kept readable on screen when zoomed out (it grows in world units),
- * and faded away when zoomed so far out that names would pile up.
- */
-function Label({
-  title,
-  label,
-  font,
-  scale,
-  fade,
-}: {
-  title: string;
-  label: { x: number; y: number; align: 'left' | 'right' };
-  font: SkFont;
-  scale: SharedValue<number>;
-  /** Zoom at which the name is gone, and fully shown. */
-  fade: [number, number];
-}) {
-  const text = title.length > 30 ? title.slice(0, 29).trimEnd() + '…' : title;
-  const w = font.getTextWidth(text);
-  const { x, y } = label;
-  const V = GROWTH.view;
-  const transform = useDerivedValue(() => {
-    const k = Math.max(1, V.labelMinScreenScale / scale.value);
-    return [{ translateX: x }, { translateY: y }, { scale: k }, { translateX: -x }, { translateY: -y }];
-  });
-  const opacity = useDerivedValue(() =>
-    interpolate(scale.value, fade, [0, 1], Extrapolation.CLAMP),
-  );
+/** A path's name at its branch tip, a fixed size on screen (placed by labels.ts). */
+function Label({ label, font, scale }: { label: PlacedLabel; font: SkFont; scale: SharedValue<number> }) {
+  const transform = useDerivedValue(() => [
+    { translateX: label.ax },
+    { translateY: label.ay },
+    { scale: 1 / scale.value },
+  ]);
   return (
-    <Group transform={transform} opacity={opacity}>
-      <SkText x={label.align === 'left' ? x : x - w} y={y} text={text} font={font} color="#4a3a2c" />
+    <Group transform={transform}>
+      <SkText x={label.dx} y={label.dy} text={label.text} font={font} color="#3e3024" />
     </Group>
   );
 }

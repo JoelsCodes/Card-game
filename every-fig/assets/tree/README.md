@@ -14,8 +14,8 @@ background (except the paper). Export as PNG at the sizes below or any multiple.
 | `branch_segment_1..6.png` | 512 x 96 | A straight piece of branch (the app bends it along the branch's curve; roots use these too) running from the left edge (joins the trunk or previous piece) to the right edge (joins the next piece). The wood is the middle **60%** of the height, centered. Both ends should be cut flat and the wood **opaque** so pieces join cleanly; they overlap 6%. Mirrored vertically on left-side branches. |
 | `branch_tip.png` | 192 x 96 | The growing end of a branch, same thickness as a segment at the left edge, tapering to a point on the right. Bent into a spiral for curling tips, so keep it simple and even. |
 | `leaf_1..3.png` | 128 x 128 | Stem at the **left middle**, leaf pointing right. |
-| `foliage_wash_1..3.png` | 256 x 256 | A soft, loose watercolor bloom of greens (maybe a few faint leaf shapes), centered, fading to transparent. Drawn faintly behind the branches to give the crown its green air; the branches stay in front. |
-| `ground.png` | 768 x 240 | A low grassy mound (grass, a few small flowers), transparent around it. The trunk stands at the horizon, 32% down from the top. Scaled with the tree. |
+| `foliage_cluster_1..3.png` | 256 x 256 | A loose cluster of 7-10 hand-inked leaves in light, faded greens, with crisp watercolor edges (no airbrush blur) and gaps between leaves. Drawn behind the branches as background foliage; the branches stay in front. |
+| `ground.png` | 768 x 240 | A hand-sketched patch: a light watercolor wash that fades into the paper with **no hard edge**, and a few ink strokes of grass. No outline. The trunk stands at the horizon, 32% down from the top; the app draws roots flaring over it. |
 | `fig.png` | 128 x 128 | Stem at the **top center**, fig hanging down. |
 | `paper_texture.png` | 512 x 512 | Seamless tile of white storybook paper. |
 

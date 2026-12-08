@@ -31,11 +31,11 @@ export const TREE_ART = {
     require('../../assets/tree/leaf_2.png'),
     require('../../assets/tree/leaf_3.png'),
   ],
-  /** Soft watercolor foliage washes, drawn faintly behind the branches. */
-  washes: [
-    require('../../assets/tree/foliage_wash_1.png'),
-    require('../../assets/tree/foliage_wash_2.png'),
-    require('../../assets/tree/foliage_wash_3.png'),
+  /** Loose hand-inked leaf clusters in faded greens, drawn behind the branches. */
+  clusters: [
+    require('../../assets/tree/foliage_cluster_1.png'),
+    require('../../assets/tree/foliage_cluster_2.png'),
+    require('../../assets/tree/foliage_cluster_3.png'),
   ],
   fig: require('../../assets/tree/fig.png'),
   ground: require('../../assets/tree/ground.png'),
@@ -46,12 +46,12 @@ export const TREE_ART = {
 export const ART_METRICS = {
   /** In segment, tip and root images, the wood is this fraction of the image height. */
   woodFraction: 0.6,
-  /** In trunk images, the trunk is this fraction of the image width just above the roots. */
+  /** In trunk images, the trunk is this fraction of the image width just above the roots, and at the top. */
   trunkBaseFraction: 0.72,
-  /** Sprite anchors, in image pixels: leaf stem (left middle), fig stem (top center), wash center. */
+  trunkTopFraction: 0.36,
+  /** Sprite anchors, in image pixels (for 128 px art): leaf stem (left middle), fig stem (top center). */
   leafAnchor: { x: 0, y: 64 },
   figAnchor: { x: 64, y: 4 },
-  washAnchor: { x: 128, y: 128 },
   /** The ground image's horizon (where the trunk stands), as a fraction of its height. */
   groundHorizon: 0.32,
 };
@@ -60,7 +60,7 @@ export const ART_COUNTS = {
   segmentVariants: TREE_ART.segments.length,
   leafVariants: TREE_ART.leaves.length,
   trunkStages: TREE_ART.trunkStages.length,
-  washVariants: TREE_ART.washes.length,
+  clusterVariants: TREE_ART.clusters.length,
 };
 
 export interface TreeImages {
@@ -68,7 +68,7 @@ export interface TreeImages {
   segments: (SkImage | null)[];
   tip: SkImage | null;
   leaves: (SkImage | null)[];
-  washes: (SkImage | null)[];
+  clusters: (SkImage | null)[];
   fig: SkImage | null;
   ground: SkImage | null;
   paper: SkImage | null;
@@ -81,7 +81,7 @@ export function useTreeImages(): TreeImages {
     segments: TREE_ART.segments.map((src) => useImage(src)),
     tip: useImage(TREE_ART.tip),
     leaves: TREE_ART.leaves.map((src) => useImage(src)),
-    washes: TREE_ART.washes.map((src) => useImage(src)),
+    clusters: TREE_ART.clusters.map((src) => useImage(src)),
     fig: useImage(TREE_ART.fig),
     ground: useImage(TREE_ART.ground),
     paper: useImage(TREE_ART.paper),

@@ -41,6 +41,8 @@ export const GROWTH = {
     pipeFactor: 1.1,
     /** Which trunk image to use: the stage index is the last threshold <= branch count. */
     stageThresholds: [0, 4, 10, 18, 30],
+    /** The trunk tapers to this fine tip (inside the crown) and is never thinner than the limbs above need. */
+    tipWidth: 5,
     /** Gentle S-curve of the trunk: amplitude and wavelength in tree points (fixed, so nothing shifts as it grows). */
     swayAmplitude: 30,
     swayWavelength: 1700,
@@ -53,12 +55,23 @@ export const GROWTH = {
     /** The trunk grows a new main limb on its own every this many paths (random in the range). */
     everyMin: 8,
     everyMax: 10,
-    /** Degrees above horizontal where a limb leaves the trunk (random in the range). */
-    angleMin: 22,
-    angleMax: 62,
+    /**
+     * Degrees above horizontal where a limb leaves the trunk: random in [angleMin, angleMax] for the
+     * first limbs (low, spreading), rising to [angleMinHigh, angleMaxHigh] by limb uprightBy (high,
+     * reaching up): together they give a rounded crown.
+     */
+    angleMin: 14,
+    angleMax: 34,
+    angleMinHigh: 38,
+    angleMaxHigh: 66,
+    uprightBy: 7,
     /** Length of a bare new limb, and how much it lengthens per path that sprouts from it. */
     baseLength: 240,
     lengthPerPath: 34,
+    /** Limbs keep lengthening slowly as the whole tree grows (every later path), so the crown widens. */
+    lengthPerTreePath: 5,
+    /** Wood left beyond the outermost path on a limb. */
+    tipRoom: 50,
     /** Thickness: tip, plus extra at the base, plus what the paths on it carry (pipe model). */
     tipThickness: 7,
     baseExtra: 14,
@@ -76,8 +89,8 @@ export const GROWTH = {
     tipThickness: 5,
     thicknessPerSqrtEntry: 8,
     /** A new path's starting direction, degrees above outward-horizontal (random in the range). */
-    angleMin: 18,
-    angleMax: 70,
+    angleMin: 25,
+    angleMax: 72,
     /** Each branch wanders in a slow wave of this many degrees (random between min and max). */
     waveMin: 18,
     waveMax: 46,
@@ -99,18 +112,24 @@ export const GROWTH = {
 
   foliage: {
     /** Leaves per segment where a branch is fully leafy (outer parts); fewer near the trunk. */
-    leavesPerSegment: 7,
+    leavesPerSegment: 5,
     /** Distance along the wood from the trunk at which branches become fully leafy. */
     leafyAfter: 220,
     leafSizeMin: 20,
     leafSizeMax: 36,
     /** Leaves fanned around each branch tip. */
     tipLeaves: 7,
-    /** Soft watercolor washes behind the wood: chance per leafy segment, size, opacity. */
-    washChance: 0.9,
-    washSizeMin: 170,
-    washSizeMax: 290,
-    washOpacity: 0.8,
+    /**
+     * Background leaf clusters (hand-inked, faded greens) behind the wood: chance per leafy
+     * segment, size, opacity. Kept sparse so every branch can be traced from trunk to tip.
+     */
+    clusterChance: 0.45,
+    clusterSizeMin: 100,
+    clusterSizeMax: 150,
+    clusterOpacity: 0.85,
+    /** Size of one leaf clump: branch attach points stay at least attachGap clumps apart. */
+    clumpSize: 44,
+    attachGap: 1.5,
   },
 
   view: {
@@ -119,20 +138,17 @@ export const GROWTH = {
     maxScale: 1.8,
     /** A young tree is shown up to this zoom so it fills the page. */
     firstViewMaxScale: 1.25,
-    /** The first view shows the whole tree, zooming out no further than this. */
-    firstViewMinScale: 0.04,
+    /** The first view fits the whole tree, zooming out no further than this. */
+    firstViewMinScale: 0.02,
     /** Empty paper kept around the tree when panning. */
     margin: 140,
     /** Path names never look smaller on screen than this fraction of their size at 100%. */
     labelMinScreenScale: 0.85,
-    /**
-     * Path names fade in from labelFadeOutScale to that + labelFadeRange zoom. The more paths,
-     * the further you zoom in before names show (they would pile up): + labelFadePerPath each, capped.
-     */
-    labelFadeOutScale: 0.12,
-    labelFadeRange: 0.1,
-    labelFadePerPath: 0.006,
-    labelFadeMax: 0.6,
+    /** Labels keep this much empty space around them (screen points) from other labels and wood. */
+    labelPadding: 4,
+    /** Screen area labels must stay inside: room for the header above and the + button below. */
+    labelTopInset: 96,
+    labelBottomInset: 96,
   },
 };
 

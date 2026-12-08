@@ -66,10 +66,12 @@ export function planPlacement(
 
   let newLimb: NewLimb | null = null;
   if (since >= limbInterval(userId, sorted.length, cfg)) {
+    // Early (low) limbs spread out; later (high) ones reach up: a rounded crown.
+    const up = Math.min(1, sorted.length / L.uprightBy);
     newLimb = {
       ordinal: sorted.length,
       side: lighter(),
-      angle: between(rand, L.angleMin, L.angleMax),
+      angle: between(rand, L.angleMin + (L.angleMinHigh - L.angleMin) * up, L.angleMax + (L.angleMaxHigh - L.angleMax) * up),
       seed: Math.floor(rand() * 2 ** 31),
     };
   }
