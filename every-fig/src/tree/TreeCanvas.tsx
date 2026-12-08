@@ -554,3 +554,39 @@ const styles = StyleSheet.create({
   },
   wholeText: { fontFamily: fonts.body, fontSize: 14, color: colors.inkSoft },
 });
+
+/**
+ * A still picture of a whole tree, fitted into a box: for tree posts in the feed and the share preview.
+ * Same drawing as the live tree, without labels or gestures.
+ */
+export const TreeThumb = memo(function TreeThumb({
+  limbs,
+  branches,
+  segments,
+  width,
+  height,
+}: {
+  limbs: Limb[];
+  branches: Branch[];
+  segments: EntrySegment[];
+  width: number;
+  height: number;
+}) {
+  const images = useTreeImages();
+  const layout = useMemo(() => layoutTree({ limbs, branches, segments }, ART_COUNTS), [limbs, branches, segments]);
+  const tb = layout.treeBounds;
+  const pad = 10;
+  const s = Math.min((width - pad * 2) / (tb.maxX - tb.minX), (height - pad * 2) / (tb.maxY - tb.minY));
+  const transform = [
+    { translateX: width / 2 - ((tb.minX + tb.maxX) / 2) * s },
+    { translateY: height - pad - tb.maxY * s },
+    { scale: s },
+  ];
+  return (
+    <Canvas style={{ width, height }} testID="tree-thumb">
+      <Group transform={transform}>
+        <TreeDrawing layout={layout} images={images} />
+      </Group>
+    </Canvas>
+  );
+});

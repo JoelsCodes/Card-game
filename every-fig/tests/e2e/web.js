@@ -144,6 +144,143 @@ function check(cond, msg) {
   await tid('add-button').waitFor({ timeout: 20000 });
   check(await page.getByText('7 branches · 12 entries').isVisible(), 'the sub-path is a branch too');
 
+  // ---- Sharing: posts are a branch or the whole tree, names only, one photo from that branch ----
+  // Give shorthand two photo entries (the newer one should be the default) and put two other people's posts on the device.
+  const paint = (hue) =>
+    page.evaluate((hue) => {
+      const c = document.createElement('canvas');
+      c.width = 240;
+      c.height = 160;
+      const g = c.getContext('2d');
+      const grad = g.createLinearGradient(0, 0, 240, 160);
+      grad.addColorStop(0, `hsl(${hue},45%,78%)`);
+      grad.addColorStop(1, `hsl(${hue + 40},40%,55%)`);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 240, 160);
+      g.fillStyle = 'rgba(255,255,255,0.6)';
+      g.beginPath();
+      g.arc(170, 50, 26, 0, Math.PI * 2);
+      g.fill();
+      return c.toDataURL('image/jpeg', 0.8);
+    }, hue);
+  const withPhotos = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
+  const sh = withPhotos.entries.find((e) => e.branchId === shorthand.id);
+  const photoEntry = (name, at, uri) => ({ ...sh, id: `photo-${name}`, kind: 'photo', name, body: 'Private caption text', photoPath: uri, photoUrl: uri, createdAt: at });
+  withPhotos.entries.push(photoEntry('Practice notebook', '2026-12-01T10:00:00.000Z', await paint(30)));
+  withPhotos.entries.push(photoEntry('First full page', '2026-12-05T10:00:00.000Z', await paint(190)));
+  const theo = makeDb(14, { seed: 3, name: 'Theo', userId: 'theo' });
+  withPhotos.others = [
+    {
+      id: 'other-branch',
+      kind: 'branch',
+      ownerId: 'marisol',
+      approvedAt: '2026-12-07T09:00:00.000Z',
+      mine: false,
+      photoUrl: await paint(100),
+      content: {
+        kind: 'branch',
+        ownerName: 'Marisol',
+        title: 'Learning the cello',
+        entryCount: 4,
+        entries: ['First lesson', 'Bought rosin', 'Open strings', 'Played a scale'].map((name, i) => ({ name, createdAt: `2026-11-0${i + 1}T09:00:00.000Z` })),
+        photoPath: 'marisol/cello.jpg',
+      },
+    },
+    {
+      id: 'other-tree',
+      kind: 'tree',
+      ownerId: 'theo',
+      approvedAt: '2026-12-06T09:00:00.000Z',
+      mine: false,
+      photoUrl: null,
+      content: {
+        kind: 'tree',
+        ownerName: 'Theo',
+        branchCount: theo.branches.length,
+        entryCount: theo.entries.length,
+        photoPath: null,
+        tree: { limbs: theo.limbs, branches: theo.branches, segments: theo.entries },
+      },
+    },
+  ];
+  await page.evaluate((db) => localStorage.setItem('everyfig:local:v1', JSON.stringify(db)), withPhotos);
+
+  await page.goto(`${base}/branch/${shorthand.id}`);
+  await tid('share-branch').waitFor({ timeout: 15000 });
+  await tid('share-branch').click();
+  await tid('share-preview').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(600);
+  check(await page.getByText('From “First full page”').isVisible(), 'the newest photo on the branch is the default');
+  check(await tid('photo-1').isVisible() && !(await tid('photo-2').isVisible().catch(() => false)), 'only photos already on that branch can be picked');
+  const previewText = await tid('share-preview').textContent();
+  check(previewText.includes('Lesson 5') && previewText.includes('Learning shorthand'), 'the post shows the branch name and entry titles');
+  check(!previewText.includes('Gregg') && !previewText.includes('Private caption'), 'journal text and notes are never in the post');
+  await shot('12-share-branch');
+  await tid('share-submit').click();
+  await tid('share-status').getByText('Shared', { exact: true }).waitFor({ timeout: 10000 });
+  const afterShare = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
+  check(afterShare.posts.length === 1 && afterShare.posts[0].photoEntryId === 'photo-First full page', 'sharing saves one branch post with its photo');
+  // Switch to "No photo" and update.
+  await tid('photo-none').click();
+  await tid('share-submit').click();
+  await page.waitForTimeout(600);
+  const noPhoto = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
+  check(noPhoto.posts[0].photoEntryId === null, 'a post can go without a photo');
+  await tid('photo-1').click();
+  await tid('share-submit').click();
+  await page.waitForTimeout(600);
+
+  // Share the whole tree.
+  await page.goto(base);
+  await tid('share-tree').waitFor({ timeout: 20000 });
+  check((await tid('share-tree').textContent()) === 'Private', 'the tree starts private');
+  await tid('share-tree').click();
+  await tid('share-preview').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(800);
+  await shot('13-share-tree');
+  await tid('share-submit').click();
+  await tid('share-status').getByText('Shared', { exact: true }).waitFor({ timeout: 10000 });
+  await page.goto(base);
+  await tid('share-tree').waitFor({ timeout: 20000 });
+  check((await tid('share-tree').textContent()) === 'Shared', 'the tree button shows it is shared');
+
+  // The feed: my posts and other people's, each of theirs with report and block.
+  await tid('open-feed').click();
+  await tid('post-other-branch').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(800);
+  await shot('14-feed');
+  check(await tid('post-other-tree').isVisible() && (await page.getByText('Learning the cello').isVisible()), "other people's branch and tree posts show");
+  const menus = await page.getByTestId('post-menu').count();
+  check(menus === 2, `report/block on every post from someone else (${menus})`);
+  await tid('post-other-branch').getByTestId('post-menu').click();
+  await tid('report-post').click();
+  await page.waitForTimeout(500);
+  await shot('15-report');
+  await tid('reason-spam').click();
+  await tid('sheet-message').waitFor();
+  await tid('sheet-ok').click();
+  await page.waitForTimeout(400);
+  check(!(await page.getByText('Learning the cello').isVisible().catch(() => false)), 'a reported post is hidden');
+  await tid('post-other-tree').getByTestId('post-menu').click();
+  await tid('block-user').click();
+  await tid('sheet-ok').click();
+  await page.waitForTimeout(400);
+  check(!(await tid('post-other-tree').isVisible().catch(() => false)), "blocking hides that person's posts");
+  await tid('blocked-toggle').click();
+  check(await page.getByText('Theo').isVisible(), 'blocked people are listed');
+  await tid('unblock-theo').click();
+  await page.waitForTimeout(300);
+  await tid('blocked-toggle').click();
+  await tid('post-other-tree').waitFor({ timeout: 5000 });
+  check(true, 'unblocking brings their posts back');
+
+  // Stop sharing the tree.
+  await page.goto(`${base}/share?kind=tree`);
+  await tid('share-stop').click();
+  await tid('share-status').getByText('Private', { exact: true }).waitFor({ timeout: 10000 });
+  const stopped = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
+  check(stopped.posts.length === 1 && stopped.posts[0].kind === 'branch', 'stop sharing removes the post');
+
   // A big, long-lived tree grown through the real placement planner: 33 paths, ~260 entries, to check the mature trunk and panning.
   const words = ['Cooking', 'Running', 'Spanish', 'Choir', 'Night school', 'Gardening', 'Baking bread', 'Chess', 'Sailing', 'Watercolor', 'Volunteering', 'Climbing', 'Poetry readings', 'Cello', 'Sourdough', 'Birdwatching', 'Woodwork', 'Novel draft', 'Photography', 'Swimming', 'Calligraphy', 'Dance', 'Astronomy', 'Hiking', 'Knitting', 'Podcasting', 'Pottery', 'Spin class', 'Jazz', 'Tango', 'Origami', 'Glassblowing', 'Fencing'];
   const big = makeDb(33, { titles: words, seed: 7, name: 'Esther' });

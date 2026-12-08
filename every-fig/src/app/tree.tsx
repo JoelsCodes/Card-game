@@ -8,12 +8,13 @@ import { TreeCanvas } from '../tree/TreeCanvas';
 import { colors, fonts } from '../theme';
 
 export default function TreeScreen() {
-  const { tree, status, lastGrown, setTreeVisibility } = useTree();
+  const { tree, status, lastGrown } = useTree();
   const insets = useSafeAreaInsets();
   const openBranch = useCallback((id: string) => router.push({ pathname: '/branch/[id]', params: { id } }), []);
 
   if (status !== 'ready' || !tree) return <Redirect href="/" />;
-  const shared = tree.profile.treeVisibility === 'shared';
+  const post = tree.posts.find((p) => p.kind === 'tree');
+  const shared = !!post;
   const entries = tree.segments.length;
 
   return (
@@ -37,15 +38,27 @@ export default function TreeScreen() {
           </Text>
           {entries <= 8 && <Text style={styles.hintText}>Drag to explore · tap a branch to open it</Text>}
         </View>
-        <Pressable
-          testID="share-tree"
-          accessibilityRole="switch"
-          accessibilityState={{ checked: shared }}
-          onPress={() => setTreeVisibility(shared ? 'private' : 'shared')}
-          style={({ pressed }) => [styles.share, shared && styles.shareOn, pressed && { opacity: 0.7 }]}
-        >
-          <Text style={[styles.shareText, shared && styles.shareTextOn]}>{shared ? 'Shared' : 'Private'}</Text>
-        </Pressable>
+        <View style={styles.buttons}>
+          <Pressable
+            testID="share-tree"
+            accessibilityRole="button"
+            accessibilityLabel={shared ? 'Your tree is shared' : 'Share your tree'}
+            onPress={() => router.push({ pathname: '/share', params: { kind: 'tree' } })}
+            style={({ pressed }) => [styles.share, shared && styles.shareOn, pressed && { opacity: 0.7 }]}
+          >
+            <Text style={[styles.shareText, shared && styles.shareTextOn]}>
+              {!shared ? 'Private' : post!.checkStatus === 'pending' ? 'Checking' : 'Shared'}
+            </Text>
+          </Pressable>
+          <Pressable
+            testID="open-feed"
+            accessibilityRole="button"
+            onPress={() => router.push('/feed')}
+            style={({ pressed }) => [styles.share, pressed && { opacity: 0.7 }]}
+          >
+            <Text style={styles.shareText}>Feed</Text>
+          </Pressable>
+        </View>
       </View>
 
       <Pressable
@@ -84,6 +97,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     backgroundColor: 'rgba(251,248,241,0.85)',
   },
+  buttons: { flexDirection: 'row-reverse', gap: 8 },
   shareOn: { backgroundColor: colors.leafDeep, borderColor: colors.leafDeep },
   shareText: { fontFamily: fonts.body, fontSize: 15, color: colors.inkSoft },
   shareTextOn: { color: colors.paper },

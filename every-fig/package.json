@@ -39,7 +39,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test src/**/*.test.ts",
+    "test": "node --import tsx --test src/**/*.test.ts supabase/functions/**/*.test.ts",
     "art:placeholders": "node scripts/make-placeholder-art.js",
     "postinstall": "setup-skia-web public >/dev/null"
   },

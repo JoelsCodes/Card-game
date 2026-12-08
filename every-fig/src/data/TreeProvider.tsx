@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import type { Branch, Entry, ForkFrom, NewEntry, TreeData, Visibility } from '../types';
+import type { BlockedUser, Branch, Entry, FeedPost, ForkFrom, NewEntry, PhotoChoice, Post, PostKind, ReportReason, TreeData } from '../types';
 import { LocalStore } from './localStore';
 import type { TreeStore } from './store';
 import { supabase } from './supabase';
@@ -21,8 +21,14 @@ interface TreeContextValue {
   createBranch(title: string, first: NewEntry, from?: ForkFrom | null): Promise<{ branch: Branch; entry: Entry }>;
   addEntry(branchId: string, entry: NewEntry): Promise<Entry>;
   listEntries(branchId: string): Promise<Entry[]>;
-  setTreeVisibility(v: Visibility): Promise<void>;
-  setBranchVisibility(branchId: string, v: Visibility): Promise<void>;
+  photoChoices(kind: PostKind, branchId: string | null): Promise<PhotoChoice[]>;
+  sharePost(kind: PostKind, branchId: string | null, photoEntryId: string | null): Promise<Post>;
+  unsharePost(postId: string): Promise<void>;
+  listFeed(before?: string | null): Promise<FeedPost[]>;
+  reportPost(postId: string, reason: ReportReason, note?: string | null): Promise<void>;
+  blockUser(userId: string): Promise<void>;
+  unblockUser(userId: string): Promise<void>;
+  listBlocked(): Promise<BlockedUser[]>;
   signOut(): Promise<void>;
 }
 
@@ -77,14 +83,21 @@ export function TreeProvider({ children }: { children: React.ReactNode }) {
         return res;
       },
       listEntries: (branchId) => store.listEntries(branchId),
-      async setTreeVisibility(v) {
-        await store.setTreeVisibility(v);
+      photoChoices: (kind, branchId) => store.photoChoices(kind, branchId),
+      async sharePost(kind, branchId, photoEntryId) {
+        const post = await store.sharePost(kind, branchId, photoEntryId);
+        await reload();
+        return post;
+      },
+      async unsharePost(postId) {
+        await store.unsharePost(postId);
         await reload();
       },
-      async setBranchVisibility(branchId, v) {
-        await store.setBranchVisibility(branchId, v);
-        await reload();
-      },
+      listFeed: (before) => store.listFeed(before),
+      reportPost: (postId, reason, note) => store.reportPost(postId, reason, note),
+      blockUser: (userId) => store.blockUser(userId),
+      unblockUser: (userId) => store.unblockUser(userId),
+      listBlocked: () => store.listBlocked(),
       async signOut() {
         await store.signOut();
         setTree(null);

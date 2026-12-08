@@ -24,6 +24,8 @@ export default function RootLayout() {
             <Stack.Screen name="tree" options={{ gestureEnabled: false, animation: 'fade' }} />
             <Stack.Screen name="add" options={{ presentation: 'modal' }} />
             <Stack.Screen name="branch/[id]" />
+            <Stack.Screen name="share" />
+            <Stack.Screen name="feed" />
           </Stack>
         </TreeProvider>
       </SafeAreaProvider>

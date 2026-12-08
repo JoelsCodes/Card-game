@@ -12,7 +12,7 @@ const KIND_LABEL = { note: 'Note', photo: 'Photo', journal: 'Journal' } as const
 
 export default function BranchScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { tree, listEntries, setBranchVisibility } = useTree();
+  const { tree, listEntries } = useTree();
   const branch = tree?.branches.find((b) => b.id === id);
   const [entries, setEntries] = useState<Entry[] | null>(null);
 
@@ -34,7 +34,8 @@ export default function BranchScreen() {
     );
   }
 
-  const shared = branch.visibility === 'shared';
+  const post = tree?.posts.find((p) => p.kind === 'branch' && p.branchId === branch.id);
+  const shared = !!post;
   const figs = entries ? figCount(entries) : 0;
   const newestFirst = entries ? [...entries].reverse() : null;
   const parent = branch.parentBranchId ? tree?.branches.find((b) => b.id === branch.parentBranchId) : undefined;
@@ -50,9 +51,8 @@ export default function BranchScreen() {
         </Pressable>
         <Pressable
           testID="share-branch"
-          accessibilityRole="switch"
-          accessibilityState={{ checked: shared }}
-          onPress={() => setBranchVisibility(branch.id, shared ? 'private' : 'shared')}
+          accessibilityRole="button"
+          onPress={() => router.push({ pathname: '/share', params: { kind: 'branch', id: branch.id } })}
           style={[styles.share, shared && styles.shareOn]}
         >
           <Text style={[styles.shareText, shared && styles.shareTextOn]}>{shared ? 'Branch shared' : 'Share branch'}</Text>

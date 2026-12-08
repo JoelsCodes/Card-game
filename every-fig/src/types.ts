@@ -97,16 +97,75 @@ export interface TreeData {
   limbs: Limb[];
   branches: Branch[];
   segments: EntrySegment[];
+  /** Your posts (what you share). */
+  posts: Post[];
 }
 
-export interface FeedItem {
-  itemKind: 'tree' | 'branch';
-  ownerId: string;
-  branchId: string | null;
+// ---- Sharing --------------------------------------------------------------------------------
+// A post is a user's whole tree or one branch. It shows names only (owner, branch, entry titles)
+// and at most one photo from that branch. Mirrors *_posts_and_moderation.sql (post_snapshot).
+
+export interface BranchPostContent {
+  kind: 'branch';
   ownerName: string;
-  branchTitle: string | null;
-  sharedAt: string;
-  lastGrownAt: string;
+  title: string;
+  entryCount: number;
+  /** Entry titles only: never journal text, notes or captions. */
+  entries: { name: string; createdAt: string }[];
+  photoPath: string | null;
+}
+
+export interface TreePostContent {
+  kind: 'tree';
+  ownerName: string;
   branchCount: number;
   entryCount: number;
+  photoPath: string | null;
+  /** Enough to draw the tree and its branch names. */
+  tree: { limbs: Limb[]; branches: Branch[]; segments: EntrySegment[] };
+}
+
+export type PostContent = BranchPostContent | TreePostContent;
+export type PostKind = PostContent['kind'];
+/** pending: waiting for automatic moderation; rejected: held back (the feed keeps the last version that passed). */
+export type PostCheck = 'pending' | 'approved' | 'rejected';
+
+/** One of your own posts. */
+export interface Post {
+  id: string;
+  kind: PostKind;
+  branchId: string | null;
+  photoEntryId: string | null;
+  /** What the feed shows now (null until the first check passes). */
+  content: PostContent | null;
+  checkStatus: PostCheck;
+  createdAt: string;
+}
+
+/** A post in the feed. */
+export interface FeedPost {
+  id: string;
+  kind: PostKind;
+  ownerId: string;
+  content: PostContent;
+  approvedAt: string;
+  mine: boolean;
+  photoUrl?: string | null;
+}
+
+/** A photo that can go with a post: one already on an entry of that branch (or tree). */
+export interface PhotoChoice {
+  entryId: string;
+  branchId: string;
+  name: string;
+  photoPath: string;
+  photoUrl: string | null;
+  createdAt: string;
+}
+
+export type ReportReason = 'spam' | 'harassment' | 'hate' | 'sexual' | 'violence' | 'self_harm' | 'other';
+
+export interface BlockedUser {
+  userId: string;
+  displayName: string;
 }

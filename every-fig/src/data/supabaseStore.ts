@@ -1,7 +1,22 @@
 import { randomUUID } from 'expo-crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { planPlacement } from '../tree/placement';
-import type { Branch, Entry, EntrySegment, ForkFrom, Limb, NewEntry, Profile, TreeData, Visibility } from '../types';
+import type {
+  BlockedUser,
+  Branch,
+  Entry,
+  EntrySegment,
+  FeedPost,
+  ForkFrom,
+  Limb,
+  NewEntry,
+  PhotoChoice,
+  Post,
+  PostKind,
+  Profile,
+  ReportReason,
+  TreeData,
+} from '../types';
 import { PHOTO_BUCKET } from './supabase';
 import { cleanName, QuotaError, validateNewEntry, type TreeStore } from './store';
 
@@ -59,6 +74,17 @@ const toEntry = (r: Row): Entry => ({
   photoPath: r.photo_path,
 });
 
+const toPost = (r: Row): Post => ({
+  id: r.id,
+  kind: r.kind,
+  branchId: r.branch_id ?? null,
+  photoEntryId: r.photo_entry_id ?? null,
+  content: r.content ?? null,
+  checkStatus: r.check_status,
+  createdAt: r.created_at,
+});
+
+const POST_COLS = 'id, kind, branch_id, photo_entry_id, content, check_status, created_at';
 const SEGMENT_COLS = 'id, branch_id, kind, segment_variant, segment_scale, segment_angle, created_at';
 
 export class SupabaseStore implements TreeStore {
@@ -86,11 +112,13 @@ export class SupabaseStore implements TreeStore {
     const { data: p, error: pe } = await this.db.from('profiles').select('*').eq('id', uid).maybeSingle();
     if (pe) throw pe;
     if (!p || !p.onboarded_at) return null;
-    const [l, b, s] = await Promise.all([
+    const [l, b, s, po] = await Promise.all([
       this.db.from('limbs').select('*').eq('user_id', uid).order('ordinal'),
       this.db.from('branches').select('*').eq('user_id', uid).order('created_at'),
       this.db.from('entries').select(SEGMENT_COLS).eq('user_id', uid).order('created_at'),
+      this.db.from('posts').select(POST_COLS).eq('user_id', uid).order('created_at'),
     ]);
+    if (po.error) throw po.error;
     if (l.error) throw l.error;
     if (b.error) throw b.error;
     if (s.error) throw s.error;
@@ -99,6 +127,7 @@ export class SupabaseStore implements TreeStore {
       limbs: l.data.map(toLimb),
       branches: b.data.map(toBranch),
       segments: s.data.map(toSegment),
+      posts: po.data.map(toPost),
     };
   }
 
@@ -225,15 +254,106 @@ export class SupabaseStore implements TreeStore {
     return entries;
   }
 
-  async setTreeVisibility(v: Visibility): Promise<void> {
+  /** Signed URLs for photo paths (the storage policy only signs your own photos and shared ones). */
+  private async sign(paths: string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(paths)];
+    if (!unique.length) return new Map();
+    const { data } = await this.db.storage.from(PHOTO_BUCKET).createSignedUrls(unique, 60 * 60);
+    return new Map((data ?? []).flatMap((x) => (x.path && x.signedUrl ? [[x.path, x.signedUrl] as [string, string]] : [])));
+  }
+
+  async photoChoices(kind: PostKind, branchId: string | null): Promise<PhotoChoice[]> {
     const uid = await this.uid();
-    const { error } = await this.db.from('profiles').update({ tree_visibility: v }).eq('id', uid);
+    let q = this.db
+      .from('entries')
+      .select('id, branch_id, name, photo_path, created_at')
+      .eq('user_id', uid)
+      .not('photo_path', 'is', null);
+    if (kind === 'branch') q = q.eq('branch_id', branchId);
+    const { data, error } = await q.order('created_at', { ascending: false });
+    if (error) throw error;
+    const urls = await this.sign(data.map((r) => r.photo_path));
+    return data.map((r) => ({
+      entryId: r.id,
+      branchId: r.branch_id,
+      name: r.name,
+      photoPath: r.photo_path,
+      photoUrl: urls.get(r.photo_path) ?? null,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async sharePost(kind: PostKind, branchId: string | null, photoEntryId: string | null): Promise<Post> {
+    const uid = await this.uid();
+    let q = this.db.from('posts').select('id').eq('user_id', uid).eq('kind', kind);
+    if (kind === 'branch') q = q.eq('branch_id', branchId);
+    const { data: existing, error: fe } = await q.maybeSingle();
+    if (fe) throw fe;
+    // The database takes the snapshot (names only) and marks it pending until moderation passes it.
+    const res = existing
+      ? await this.db.from('posts').update({ photo_entry_id: photoEntryId }).eq('id', existing.id).select(POST_COLS).single()
+      : await this.db
+          .from('posts')
+          .insert({ kind, branch_id: kind === 'branch' ? branchId : null, photo_entry_id: photoEntryId })
+          .select(POST_COLS)
+          .single();
+    if (res.error) throw res.error;
+    const post = toPost(res.data);
+    if (post.checkStatus === 'pending') await this.requestModeration();
+    return post;
+  }
+
+  async unsharePost(postId: string): Promise<void> {
+    const { error } = await this.db.from('posts').delete().eq('id', postId);
     if (error) throw error;
   }
 
-  async setBranchVisibility(branchId: string, v: Visibility): Promise<void> {
-    const { error } = await this.db.from('branches').update({ visibility: v }).eq('id', branchId);
+  async requestModeration(): Promise<void> {
+    // Best effort: if this fails the post stays pending and the scheduled run checks it.
+    try {
+      await this.db.functions.invoke('moderate', { body: {} });
+    } catch {
+      /* stays pending */
+    }
+  }
+
+  async listFeed(before?: string | null): Promise<FeedPost[]> {
+    const { data, error } = await this.db.rpc('feed_posts', { p_before: before ?? null, p_limit: 20 });
     if (error) throw error;
+    const rows = (data ?? []) as Row[];
+    const urls = await this.sign(rows.map((r) => r.content?.photoPath).filter((x): x is string => !!x));
+    return rows.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      ownerId: r.owner_id,
+      content: r.content,
+      approvedAt: r.approved_at,
+      mine: r.mine,
+      photoUrl: r.content?.photoPath ? (urls.get(r.content.photoPath) ?? null) : null,
+    }));
+  }
+
+  async reportPost(postId: string, reason: ReportReason, note?: string | null): Promise<void> {
+    const { error } = await this.db.from('reports').insert({ post_id: postId, reason, note: note?.trim() || null });
+    // Reporting the same post twice is fine.
+    if (error && error.code !== '23505') throw error;
+  }
+
+  async blockUser(userId: string): Promise<void> {
+    const { error } = await this.db.from('blocks').insert({ blocked_id: userId });
+    if (error && error.code !== '23505') throw error;
+  }
+
+  async unblockUser(userId: string): Promise<void> {
+    const uid = await this.uid();
+    const { error } = await this.db.from('blocks').delete().eq('blocker_id', uid).eq('blocked_id', userId);
+    if (error) throw error;
+  }
+
+  async listBlocked(): Promise<BlockedUser[]> {
+    const { data, error } = await this.db.rpc('my_blocks');
+    if (error) throw error;
+    return ((data ?? []) as Row[]).map((r) => ({ userId: r.user_id, displayName: r.display_name ?? 'Someone' }));
   }
 
   async signOut(): Promise<void> {

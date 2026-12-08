@@ -1,4 +1,4 @@
-import type { Branch, Entry, ForkFrom, NewEntry, TreeData, Visibility } from '../types';
+import type { BlockedUser, Branch, Entry, FeedPost, ForkFrom, NewEntry, PhotoChoice, Post, PostKind, ReportReason, TreeData } from '../types';
 
 /** Everything the app reads or writes. Two implementations: Supabase and local (dev). */
 export interface TreeStore {
@@ -16,8 +16,20 @@ export interface TreeStore {
   /** Adding to an existing path makes it one segment longer. */
   addEntry(branchId: string, entry: NewEntry): Promise<Entry>;
   listEntries(branchId: string): Promise<Entry[]>;
-  setTreeVisibility(v: Visibility): Promise<void>;
-  setBranchVisibility(branchId: string, v: Visibility): Promise<void>;
+  // ---- Sharing: posts of your tree or a branch, checked before they reach the feed ----
+  /** Photos that can go with a post: those already on that branch's entries (any of yours for the tree). Newest first. */
+  photoChoices(kind: PostKind, branchId: string | null): Promise<PhotoChoice[]>;
+  /** Share (or update the photo of) your tree or a branch. It reaches the feed once it passes moderation. */
+  sharePost(kind: PostKind, branchId: string | null, photoEntryId: string | null): Promise<Post>;
+  unsharePost(postId: string): Promise<void>;
+  /** Ask for pending posts to be checked now (they are also checked on a schedule). */
+  requestModeration(): Promise<void>;
+  /** The feed, newest growth first; `before` pages back. */
+  listFeed(before?: string | null): Promise<FeedPost[]>;
+  reportPost(postId: string, reason: ReportReason, note?: string | null): Promise<void>;
+  blockUser(userId: string): Promise<void>;
+  unblockUser(userId: string): Promise<void>;
+  listBlocked(): Promise<BlockedUser[]>;
   signOut(): Promise<void>;
 }
 

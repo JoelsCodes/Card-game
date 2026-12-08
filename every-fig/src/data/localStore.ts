@@ -1,13 +1,31 @@
 /**
  * On-device store used when no Supabase project is configured (EXPO_PUBLIC_SUPABASE_URL unset).
- * Good for trying the app, previews and tests. Not synced, not shared.
+ * Good for trying the app, previews and tests. Not synced. "Sharing" here never leaves the device:
+ * your posts show in your own feed (nobody else's), so there is nothing to moderate; the feed also
+ * shows any posts from others already saved on the device (tests seed some).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
 import { ART_COUNTS } from '../tree/art';
 import { planPlacement } from '../tree/placement';
 import { newSegmentLook } from '../tree/random';
-import type { Branch, BranchOrigin, Entry, ForkFrom, Limb, NewEntry, Profile, TreeData, Visibility } from '../types';
+import type {
+  BlockedUser,
+  Branch,
+  BranchOrigin,
+  Entry,
+  FeedPost,
+  ForkFrom,
+  Limb,
+  NewEntry,
+  PhotoChoice,
+  Post,
+  PostKind,
+  Profile,
+  ReportReason,
+  TreeData,
+} from '../types';
+import { snapshotOf } from './posts';
 import { cleanName, validateNewEntry, type TreeStore } from './store';
 
 const KEY = 'everyfig:local:v1';
@@ -19,6 +37,12 @@ interface LocalDb {
   limbs?: Limb[];
   branches: Branch[];
   entries: Entry[];
+  /** Your posts (content is rebuilt whenever the tree is read). */
+  posts?: Post[];
+  /** Posts from others already on this device. */
+  others?: FeedPost[];
+  reports?: { postId: string; reason: ReportReason; note: string | null }[];
+  blocks?: BlockedUser[];
 }
 
 export class LocalStore implements TreeStore {
@@ -61,7 +85,25 @@ export class LocalStore implements TreeStore {
       angle: b.angle ?? null,
       entryCount: db.entries.filter((e) => e.branchId === b.id).length,
     }));
-    return { profile: db.profile, limbs: db.limbs ?? [], branches, segments: db.entries };
+    const tree: TreeData = { profile: db.profile, limbs: db.limbs ?? [], branches, segments: db.entries, posts: [] };
+    tree.posts = this.freshPosts(db, tree);
+    return tree;
+  }
+
+  /** Your posts with their content rebuilt from the tree as it is now (dropping posts of deleted branches). */
+  private freshPosts(db: LocalDb, tree: TreeData): Post[] {
+    db.posts = (db.posts ?? []).filter((p) => p.kind === 'tree' || db.branches.some((b) => b.id === p.branchId));
+    return db.posts.map((p) => {
+      const photo = this.choices(db, p.kind, p.branchId).find((c) => c.entryId === p.photoEntryId) ?? null;
+      return { ...p, content: snapshotOf(tree, p.kind, p.branchId, db.entries, photo), checkStatus: 'approved' as const };
+    });
+  }
+
+  private choices(db: LocalDb, kind: PostKind, branchId: string | null): PhotoChoice[] {
+    return db.entries
+      .filter((e) => e.photoPath && (kind === 'tree' || e.branchId === branchId))
+      .map((e) => ({ entryId: e.id, branchId: e.branchId, name: e.name, photoPath: e.photoPath!, photoUrl: e.photoUrl ?? e.photoPath, createdAt: e.createdAt }))
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   }
 
   private newBranch(db: LocalDb, title: string, origin: BranchOrigin, from?: ForkFrom | null): Branch {
@@ -167,17 +209,89 @@ export class LocalStore implements TreeStore {
     return db.entries.filter((e) => e.branchId === branchId);
   }
 
-  async setTreeVisibility(v: Visibility): Promise<void> {
+  async photoChoices(kind: PostKind, branchId: string | null): Promise<PhotoChoice[]> {
+    return this.choices(await this.read(), kind, branchId);
+  }
+
+  async sharePost(kind: PostKind, branchId: string | null, photoEntryId: string | null): Promise<Post> {
     const db = await this.read();
-    if (db.profile) db.profile.treeVisibility = v;
+    if (kind === 'branch' && !db.branches.some((b) => b.id === branchId)) throw new Error('That branch no longer exists.');
+    if (photoEntryId && !this.choices(db, kind, branchId).some((c) => c.entryId === photoEntryId))
+      throw new Error('A post can only show a photo that is already on that branch.');
+    const posts = (db.posts ??= []);
+    let post = posts.find((p) => p.kind === kind && (kind === 'tree' || p.branchId === branchId));
+    if (post) post.photoEntryId = photoEntryId;
+    else {
+      post = { id: randomUUID(), kind, branchId: kind === 'branch' ? branchId : null, photoEntryId, content: null, checkStatus: 'approved', createdAt: this.now() };
+      posts.push(post);
+    }
+    this.markShared(db);
+    await this.write();
+    const tree = (await this.loadTree())!;
+    return tree.posts.find((p) => p.id === post!.id)!;
+  }
+
+  async unsharePost(postId: string): Promise<void> {
+    const db = await this.read();
+    db.posts = (db.posts ?? []).filter((p) => p.id !== postId);
+    this.markShared(db);
     await this.write();
   }
 
-  async setBranchVisibility(branchId: string, v: Visibility): Promise<void> {
+  /** Keep the old visibility flags in step with the posts. */
+  private markShared(db: LocalDb) {
+    const posts = db.posts ?? [];
+    if (db.profile) db.profile.treeVisibility = posts.some((p) => p.kind === 'tree') ? 'shared' : 'private';
+    for (const b of db.branches) b.visibility = posts.some((p) => p.branchId === b.id) ? 'shared' : 'private';
+  }
+
+  async requestModeration(): Promise<void> {
+    // Nothing leaves this device, so there is nothing to check.
+  }
+
+  async listFeed(before?: string | null): Promise<FeedPost[]> {
     const db = await this.read();
-    const b = db.branches.find((x) => x.id === branchId);
-    if (b) b.visibility = v;
+    const tree = await this.loadTree();
+    const blocked = new Set((db.blocks ?? []).map((b) => b.userId));
+    const reported = new Set((db.reports ?? []).map((r) => r.postId));
+    const mine: FeedPost[] = (tree?.posts ?? []).map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      ownerId: db.userId,
+      content: p.content!,
+      approvedAt: p.createdAt,
+      mine: true,
+      photoUrl: p.content?.photoPath ? this.choices(db, p.kind, p.branchId).find((c) => c.photoPath === p.content!.photoPath)?.photoUrl : null,
+    }));
+    const others = (db.others ?? []).filter((p) => !blocked.has(p.ownerId) && !reported.has(p.id));
+    return [...mine, ...others]
+      .filter((p) => !before || p.approvedAt < before)
+      .sort((a, b) => (a.approvedAt < b.approvedAt ? 1 : -1))
+      .slice(0, 20);
+  }
+
+  async reportPost(postId: string, reason: ReportReason, note?: string | null): Promise<void> {
+    const db = await this.read();
+    (db.reports ??= []).push({ postId, reason, note: note ?? null });
     await this.write();
+  }
+
+  async blockUser(userId: string): Promise<void> {
+    const db = await this.read();
+    if (userId === db.userId) return;
+    const name = (db.others ?? []).find((p) => p.ownerId === userId)?.content.ownerName ?? 'Someone';
+    db.blocks = [...(db.blocks ?? []).filter((b) => b.userId !== userId), { userId, displayName: name }];
+    await this.write();
+  }
+
+  async unblockUser(userId: string): Promise<void> {
+    const db = await this.read();
+    db.blocks = (db.blocks ?? []).filter((b) => b.userId !== userId);
+    await this.write();
+  }
+
+  async listBlocked(): Promise<BlockedUser[]> {
+    return [...((await this.read()).blocks ?? [])];
   }
 
   async signOut(): Promise<void> {

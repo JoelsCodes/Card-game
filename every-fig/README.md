@@ -20,8 +20,8 @@ cp .env.example .env.local  # optional: add Supabase keys (see below)
 npx expo start              # needs a development build (Skia, Reanimated): npx expo run:ios|android
 ```
 
-Without Supabase keys the app runs on an on-device **local store** (no accounts, no sync,
-no sharing), which is handy for trying it out and for tests.
+Without Supabase keys the app runs on an on-device **local store** (no accounts, no sync;
+"shared" posts stay on the device, so nothing is moderated), which is handy for trying it out and for tests.
 
 ### Supabase
 
@@ -29,6 +29,15 @@ no sharing), which is handy for trying it out and for tests.
    Everyone starts anonymous; linking an email later keeps their tree.
 2. Apply `supabase/migrations/*.sql` (`supabase db push`, or paste into the SQL editor).
 3. Put the project URL and publishable (anon) key in `.env.local`.
+4. Moderation (needed before anything reaches the feed):
+   ```bash
+   supabase secrets set OPENAI_API_KEY=...        # used only by the moderate function
+   supabase functions deploy moderate
+   ```
+   The app calls `moderate` right after each share. Also schedule it every few minutes as a
+   backstop (Dashboard > Integrations > Cron, or `pg_cron` + `pg_net` calling the function URL
+   with the service role key), so posts whose check failed or that changed when a branch grew
+   get checked. Until it runs, posts stay pending and nobody else sees them.
 
 ## Project layout
 
@@ -38,7 +47,9 @@ src/
     _layout.tsx             fonts, gesture root, TreeProvider, stack
     index.tsx               routes to onboarding or the tree
     onboarding/             1 name · 2 seed planting · 3 choices · 4 something new
-    tree.tsx                the tree, share toggle, + button
+    tree.tsx                the tree, Share and Feed buttons, + button
+    share.tsx               share your tree or a branch: pick its photo, preview, check status
+    feed.tsx                shared trees and branches; report, block, blocked list
     add.tsx                 add an entry (note / photo / journal) to a new or existing path
     branch/[id].tsx         a branch's entries, share this branch
   tree/
@@ -71,9 +82,27 @@ scripts/make-placeholder-art.js
 | `entries` | one segment each: `kind` (note / photo / journal), `name` (required), `body`, `photo_path`, and the segment's look: `segment_variant`, `segment_scale` (0.85-1.15), `segment_angle` (degrees) |
 | `follows` | `follower_id` -> `followee_id` |
 | `photo_limits`, `default_photo_limits` | per-user photo quota; no row / null = unlimited |
-| `feed_items` (view) | shared trees and shared branches, with owner name and growth stats |
+| `posts` | what you share: `kind` (tree / branch), `branch_id`, `photo_entry_id` (one photo, already on that branch), `content` (the last snapshot that passed moderation), `pending_content`, `check_status` (pending / approved / rejected), `hidden`, `report_count` |
+| `reports` | `post_id`, `reporter_id`, `reason`, `note` (one per person per post) |
+| `blocks` | `blocker_id` -> `blocked_id` |
 
-- **Private by default.** RLS lets others read a branch only if it is shared or the whole tree is.
+- **Private, always.** Profiles, limbs, branches and entries are readable only by their owner.
+  Others only ever see posts, through `feed_posts()`.
+- **Sharing** (`*_posts_and_moderation.sql`): every post is a whole tree or one branch; there are
+  no standalone photo or text posts. The database takes the snapshot itself (`post_snapshot()`):
+  your name, branch name, entry titles and dates, and for a tree its shape. Journal text and notes
+  are never copied. The photo must be on an entry of that branch (for a tree, any of yours); the
+  share screen picks the newest by default.
+- **Moderation**: a new or changed snapshot waits in `pending_content`. The `moderate` Edge
+  Function (`supabase/functions/moderate`) sends the new text and photo to OpenAI's
+  `omni-moderation-latest` and calls `moderation_apply()` (service role only). Passing posts
+  replace `content`; rejected ones keep showing the last version that passed (or nothing). If the
+  check cannot run, the post stays pending: it fails closed. When the branch grows or is renamed,
+  the snapshot is taken again and re-checked.
+- **Report and block** on every post. Three reports hide a post until a moderator looks at it
+  (`hidden`, service role). A report also hides it for the reporter at once. Blocking works both
+  ways: neither person sees the other's posts, or their shared photos.
+- Shared photos can be signed for others only while a visible post uses them (`photo_is_shared()`).
 - The segment's random look is chosen **once** when the entry is saved and stored, so the tree
   looks identical on every device and never shuffles.
 - There is no decay state anywhere: branches never wither.
@@ -143,7 +172,8 @@ supabase/tests/run.sh                                 # schema + RLS on a throwa
 
 ## Not built yet
 
-- Feed screen and follow buttons (schema, RLS and the `feed_items` view are in place).
+- Follow buttons (the `follows` table is in place; the feed shows everyone for now).
+- A moderator screen for reported posts (use the Supabase dashboard: `posts.hidden`, `reports`).
 - Email sign-in / linking an email to the anonymous account.
 - Editing or deleting entries.
 - Payments and ads (intentionally left out).
