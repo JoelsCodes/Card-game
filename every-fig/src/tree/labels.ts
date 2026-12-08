@@ -36,6 +36,7 @@ export function woodDots(layout: TreeLayout): WoodDot[] {
   }
   for (const l of layout.limbs) add(l.spine);
   add(layout.trunk.spine);
+  for (const st of layout.trunk.leader) add(st.points);
   return dots;
 }
 

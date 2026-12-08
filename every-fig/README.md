@@ -105,19 +105,24 @@ All numbers are in `src/config/growth.ts`.
   room. Limbs also lengthen slowly as the whole tree grows; early limbs spread low, later ones
   reach up, so the crown stays rounded and widens as it rises.
 - The trunk gets **taller** with every path and entry (new limbs grow near the top) and **thicker**
-  with every branch (mature at about 30, then it keeps going). It tapers into its limbs and ends
-  in a fine tip inside the crown. Trunk art steps through 5 stages.
+  with every branch (mature at about 30, then it keeps going). It tapers into its limbs, which
+  alternate sides and spread evenly up its height. Above the last limb it curves (away from the
+  newest limb) into one more leafy **crown limb** that tapers to a fine tip, drawn as one piece of
+  wood with the trunk so no seam or blunt end shows. Trunk art steps through 5 stages.
 - Everything is placed from stored values and creation order, so older parts never move: the tree
   at any earlier moment is the same tree cut short (tested), ready for a time lapse.
 - Each **entry** adds one curved segment (85-115% of the base length). Branches wander in slow
   waves and most end in a curl; wood thickness follows how much grows beyond each point, so limbs
   taper to twigs. The straight hand-drawn images are bent along these curves (Skia meshes).
-- **Foliage** never hides the branches: leaves along the outer wood and around the tips, and
+- **Foliage** never hides the branches: clumps of 3-5 leaves (30-54 units) along the outer wood
+  and around the tips, and
   loose hand-inked leaf clusters (faded greens, crisp edges) *behind* the wood, with gaps.
 - **Labels** sit at branch tips, fully on screen, never overlapping each other or any wood
   (`src/tree/labels.ts`, laid out when the view comes to rest). A name that does not fit is hidden:
   the first tap on its branch shows it, the next tap (or tapping a name) opens the path.
-- The view opens zoomed to fit the whole tree and pans in every direction.
+- The view opens with the ground near the bottom and the tree standing a set share of the screen
+  height by path count (`view.heightOnScreen`: 5 paths 35%, 30 paths 60%, 80 paths 90%, then
+  past the top: pan up). It pans in every direction.
 - A branch bears **figs** from `figs.minEntries` (5) entries, one more every 3 entries.
   `figs.minDaysSpan` can require the entries to span some days.
 - Drag to follow branches past the screen edge, pinch to zoom, tap a branch (or its label or figs)

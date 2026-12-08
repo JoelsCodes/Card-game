@@ -298,7 +298,9 @@ test('the tree gets taller with every path and every entry', () => {
   const h = (n: number, extraEntry = false) => {
     const db = grown(n);
     const segs = extraEntry ? [...db.entries, { ...db.entries[0], id: 'extra', createdAt: '2030-01-01T00:00:00Z' }] : db.entries;
-    return layoutTree({ limbs: db.limbs, branches: db.branches, segments: segs }, ART).trunk.height;
+    // The top of the tree: the tip of the crown limb the trunk curves into.
+    const lead = layoutTree({ limbs: db.limbs, branches: db.branches, segments: segs }, ART).trunk.leader;
+    return -last(last(lead).points).y;
   };
   for (const n of [3, 12, 30, 90]) {
     assert.ok(h(n, true) > h(n), `taller per entry at ${n}`);
@@ -411,7 +413,7 @@ test('branch attach points keep at least 1.5 leaf clumps apart; the tree grows t
   }
   // Along the trunk (limbs and early paths).
   const ys = [...t.limbs.map((l) => l.spine[0].y), ...starts(db.branches.filter((b) => !b.limbId && !b.parentBranchId).map((b) => b.id)).map((p) => p.y)].sort((a, b) => a - b);
-  for (let i = 1; i < ys.length; i++) assert.ok(ys[i] - ys[i - 1] >= gap - 1e-6, 'gap on trunk');
+  for (let i = 1; i < ys.length; i++) assert.ok(ys[i] - ys[i - 1] >= gap / 2 - 1e-6, 'gap on trunk (opposite sides need half)');
   // Crowding a limb lengthens it rather than squeezing paths in.
   const ls = [limb(0)];
   const many = Array.from({ length: 8 }, (_, i) => branch(i, { limbId: 'l0', attachT: 0.5 }));
@@ -421,14 +423,37 @@ test('branch attach points keep at least 1.5 leaf clumps apart; the tree grows t
   assert.ok(l.limbs[0].length > GROWTH.limb.baseLength + 7 * GROWTH.limb.lengthPerPath);
 });
 
-test('the trunk tapers into its limbs and ends in a fine tip, no stub', () => {
-  const t = treeOf(80);
-  const ts = t.trunk.spine.map((p) => p.t);
-  for (let i = 1; i < ts.length; i++) assert.ok(ts[i] <= ts[i - 1] + 1e-9, 'never thickens going up');
-  assert.equal(ts[ts.length - 1], GROWTH.trunk.tipWidth);
-  // The leader is nearly straight and continues upward.
-  const lp = t.trunk.leader!.points;
-  for (const p of lp) assert.ok(Math.abs(p.h + Math.PI / 2) < 0.5, 'leader points up');
+test('the trunk tapers into its limbs and curves into a crown limb with a fine tip: no stub', () => {
+  for (const n of [5, 30, 80]) {
+    const t = treeOf(n);
+    const ts = t.trunk.spine.map((p) => p.t);
+    for (let i = 1; i < ts.length; i++) assert.ok(ts[i] <= ts[i - 1] + 1e-9, 'never thickens going up');
+    const top = last(t.trunk.spine);
+    // The crown limb starts just inside the trunk's top (hiding its end), as thick as the
+    // trunk is there (no ledge)...
+    const lead = t.trunk.leader;
+    assert.ok(lead.length >= 2);
+    const st = lead[0].points[0];
+    assert.ok(st.y > top.y && st.y <= top.y + top.t * 1.6 + 1e-6, 'starts inside the trunk top');
+    assert.ok(Math.abs(st.x - top.x) < top.t);
+    assert.ok(st.t >= top.t - 1e-9 && st.t <= ts[0]);
+    // ...tapers all the way to a fine tip...
+    const pts = lead.slice(0, -1).flatMap((s) => s.points);
+    for (let i = 1; i < pts.length; i++) assert.ok(pts[i].t <= pts[i - 1].t + 1e-9);
+    assert.ok(last(pts).t < top.t * 0.5 && last(pts).t <= GROWTH.limb.tipThickness);
+    assert.equal(last(lead).kind, 'tip');
+    // ...curving away from straight up (nothing straight shows at the top)...
+    const tipH = last(last(lead).points).h;
+    assert.ok(Math.abs(tipH + Math.PI / 2) > 0.3, 'bends outward');
+    // ...and covered by leaves.
+    const end = last(pts);
+    assert.ok(t.leaves.filter((l) => Math.hypot(l.x - end.x, l.y - end.y) < 80).length >= 8);
+    // It is the highest wood: the trunk ends just above the last limb.
+    if (t.limbs.length) {
+      const lastLimbY = Math.min(...t.limbs.map((l) => l.spine[0].y));
+      assert.ok(top.y < lastLimbY && top.y > lastLimbY - 120);
+    }
+  }
 });
 
 test('the crown is rounded: lower limbs spread, higher limbs reach up', () => {

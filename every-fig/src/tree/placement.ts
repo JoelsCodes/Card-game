@@ -33,7 +33,7 @@ export interface Placement {
 }
 
 type PathLike = Pick<Branch, 'id' | 'parentBranchId' | 'limbId' | 'side' | 'createdAt'>;
-type LimbLike = Pick<Limb, 'id' | 'ordinal' | 'side' | 'createdAt'>;
+type LimbLike = Pick<Limb, 'id' | 'ordinal' | 'side' | 'angle' | 'createdAt'>;
 
 const between = (r: () => number, lo: number, hi: number) => lo + (hi - lo) * r();
 
@@ -68,9 +68,14 @@ export function planPlacement(
   if (since >= limbInterval(userId, sorted.length, cfg)) {
     // Early (low) limbs spread out; later (high) ones reach up: a rounded crown.
     const up = Math.min(1, sorted.length / L.uprightBy);
+    // Limbs alternate sides (the side with fewer limbs; on a tie, opposite the last one), so both
+    // sides fill evenly up the trunk.
+    const left = sorted.filter((l) => l.side < 0).length;
+    const right = sorted.length - left;
+    const limbSide: -1 | 1 = left < right ? -1 : right < left ? 1 : last ? (-last.side as -1 | 1) : lighter();
     newLimb = {
       ordinal: sorted.length,
-      side: lighter(),
+      side: limbSide,
       angle: between(rand, L.angleMin + (L.angleMinHigh - L.angleMin) * up, L.angleMax + (L.angleMaxHigh - L.angleMax) * up),
       seed: Math.floor(rand() * 2 ** 31),
     };
@@ -119,12 +124,14 @@ export function planPlacement(
       break;
     }
   }
+  // Up and outward, but close to the limb's own direction so it doesn't cross into the limb above.
+  const limbAngle = chosen.id ? sorted.find((l) => l.id === chosen.id)!.angle : newLimb!.angle;
   return {
     newLimb,
     limbId: chosen.id,
     onNewLimb: chosen.id === null,
     attachT: between(rand, L.attachMin, 1),
     side: chosen.side,
-    angle,
+    angle: Math.min(B.angleMax, Math.max(B.angleMin, limbAngle + between(rand, B.limbOffsetMin, B.limbOffsetMax))),
   };
 }

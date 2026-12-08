@@ -106,20 +106,21 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
     const b = layout.bounds;
     bounds.value = { minX: b.minX - m, maxX: b.maxX + m, minY: b.minY - m, maxY: b.maxY + m, w: size.w, h: size.h };
     if (!placed.value) {
-      const top = 110; // room for the header
+      // The tree stands on the ground near the bottom and grows taller on screen as paths are
+      // added (heightOnScreen); a big tree reaches past the top and is panned up to.
+      const V = GROWTH.view;
       const tb = layout.treeBounds;
-      const treeW = tb.maxX - tb.minX;
-      const treeH = tb.maxY - tb.minY;
-      const room = size.h - bottomInset - top - 20;
-      const fit = Math.min((size.w - 32) / treeW, room / treeH);
-      const s = Math.min(GROWTH.view.firstViewMaxScale, Math.max(GROWTH.view.firstViewMinScale, fit));
+      const treeH = -tb.minY + 20;
+      const s = Math.min(V.firstViewMaxScale, Math.max(V.firstViewMinScale, (screenHeightFor(branches.length) * size.h) / treeH));
+      const treeW = (tb.maxX - tb.minX) * s;
       scale.value = s;
-      tx.value = size.w / 2 - ((tb.minX + tb.maxX) / 2) * s;
-      ty.value = top + (room - treeH * s) / 2 - tb.minY * s;
+      // Centered on the crown when it fits across the screen, else on the trunk.
+      tx.value = size.w / 2 - (treeW <= size.w - 24 ? ((tb.minX + tb.maxX) / 2) * s : 0);
+      ty.value = size.h - bottomInset - V.groundFromBottom;
       placed.value = true;
       settleRef.current();
     }
-  }, [layout, size, bottomInset, bounds, placed, scale, tx, ty]);
+  }, [layout, size, bottomInset, bounds, placed, scale, tx, ty, branches.length]);
 
   // Glide to a branch's end when asked (once per request).
   const handledFocus = useRef(0);
@@ -224,6 +225,19 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
       </GestureDetector>
     </View>
   );
+}
+
+/** How tall the tree should stand on screen in the first view (fraction of the screen height). */
+export function screenHeightFor(paths: number): number {
+  const pts = GROWTH.view.heightOnScreen;
+  if (paths <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    const [n1, f1] = pts[i];
+    const [n0, f0] = pts[i - 1];
+    if (paths <= n1) return f0 + ((f1 - f0) * (paths - n0)) / (n1 - n0);
+  }
+  const [nl, fl] = pts[pts.length - 1];
+  return fl + (paths - nl) * GROWTH.view.heightPerPathAfter;
 }
 
 /** Allowed translate range for one axis. The tree can always be moved around, but never lost off screen. */
@@ -391,17 +405,29 @@ const TreeDrawing = memo(function TreeDrawing({
     // The image's own trunk narrows from base to top; scale each row so the wood is exactly the
     // trunk's width there, tapering into the limbs and on to a fine tip.
     const frac = (f: number) => ART_METRICS.trunkBaseFraction + (ART_METRICS.trunkTopFraction - ART_METRICS.trunkBaseFraction) * f;
-    addStrip(m, trunk.spine, trunkImg, (p, f) => p.t / frac(f) / 2, false, true);
+    // One piece of wood: the trunk carries straight on into the crown limb's curve, so there is
+    // no joint at the top; only the fine tip is a separate image.
+    const lead = trunk.leader.filter((st) => st.kind !== 'tip').flatMap((st, i) => (i ? st.points.slice(1) : st.points));
+    const startY = lead.length ? lead[0].y : -Infinity;
+    const path = [...trunk.spine.filter((p) => p.y > startY), ...lead];
+    addStrip(m, path, trunkImg, (p, f) => p.t / frac(f) / 2, false, true);
     return m;
   }, [trunk, trunkImg]);
 
-  const leaderMesh = useMemo(() => {
-    if (!images.tip || !trunk.leader) return null;
-    const m = newMesh();
-    addStrip(m, trunk.leader.points, images.tip, wood, false);
-    return m;
+  // The crown limb the trunk curves into, drawn over the trunk's top.
+  const leaderLayers = useMemo(() => {
+    const byImg = new Map<SkImage, Mesh>();
+    for (const st of trunk.leader) {
+      if (st.kind !== 'tip') continue; // the rest is drawn as part of the trunk
+      const img = images.tip;
+      if (!img) continue;
+      const m = byImg.get(img) ?? newMesh();
+      byImg.set(img, m);
+      addStrip(m, st.points, img, wood, st.flip);
+    }
+    return [...byImg];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trunk, images.tip]);
+  }, [trunk, images.tip, images.segments]);
 
   const leafBatches = useMemo(
     () =>
@@ -441,7 +467,9 @@ const TreeDrawing = memo(function TreeDrawing({
         <WoodMesh key={l.key} mesh={l.mesh} image={l.image} />
       ))}
       {trunkMesh && trunkImg && <WoodMesh mesh={trunkMesh} image={trunkImg} />}
-      {leaderMesh && images.tip && <WoodMesh mesh={leaderMesh} image={images.tip} />}
+      {leaderLayers.map(([img, mesh], i) => (
+        <WoodMesh key={`lead${i}`} mesh={mesh} image={img} />
+      ))}
       {leafBatches.map((b, i) => b && <Atlas key={`l${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
       {figBatch && <Atlas image={figBatch.img} sprites={figBatch.sprites} transforms={figBatch.transforms} />}
     </Group>

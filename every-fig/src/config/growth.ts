@@ -23,13 +23,19 @@ export const GROWTH = {
      * The trunk grows taller with every path: heightPerPathYoung for each of the first youngPaths
      * (when paths still come straight off the trunk), then heightPerPath each (room for new limbs),
      */
-    heightPerPathYoung: 34,
+    heightPerPathYoung: 24,
     youngPaths: 12,
-    heightPerPath: 13,
+    heightPerPath: 24,
     /** ...and this much for every entry anywhere on the tree. Height has no cap. */
     heightPerEntry: 1.2,
-    /** Trunk above the newest limb. */
-    topMargin: 70,
+    /** Trunk above the newest limb, before it curves into the crown limb. */
+    topMargin: 34,
+    /** The crown limb the trunk curves into at the top: length (grows with the tree), bend in degrees. */
+    crownLimbBase: 130,
+    crownLimbPerGrowth: 0.08,
+    crownLimbBend: 48,
+    /** At its top the trunk is still this fraction of its base width (no point, no stub). */
+    topFraction: 0.16,
     /** Base width for a new tree and at maturity (more branches = thicker). */
     minWidth: 26,
     matureWidth: 130,
@@ -41,8 +47,6 @@ export const GROWTH = {
     pipeFactor: 1.1,
     /** Which trunk image to use: the stage index is the last threshold <= branch count. */
     stageThresholds: [0, 4, 10, 18, 30],
-    /** The trunk tapers to this fine tip (inside the crown) and is never thinner than the limbs above need. */
-    tipWidth: 5,
     /** Gentle S-curve of the trunk: amplitude and wavelength in tree points (fixed, so nothing shifts as it grows). */
     swayAmplitude: 30,
     swayWavelength: 1700,
@@ -90,7 +94,10 @@ export const GROWTH = {
     thicknessPerSqrtEntry: 8,
     /** A new path's starting direction, degrees above outward-horizontal (random in the range). */
     angleMin: 25,
-    angleMax: 72,
+    angleMax: 76,
+    /** A path on a limb leaves at the limb's angle plus this many degrees (random in the range). */
+    limbOffsetMin: 6,
+    limbOffsetMax: 28,
     /** Each branch wanders in a slow wave of this many degrees (random between min and max). */
     waveMin: 18,
     waveMax: 46,
@@ -111,19 +118,21 @@ export const GROWTH = {
   },
 
   foliage: {
-    /** Leaves per segment where a branch is fully leafy (outer parts); fewer near the trunk. */
-    leavesPerSegment: 5,
+    /** Leaf clumps per segment where a branch is fully leafy (outer parts); fewer near the trunk. */
+    clumpsPerSegment: 1.8,
+    /** Leaves in one clump (min, max). Their stems sit at the wood's edges and fan outward. */
+    leavesPerClump: [3, 5] as [number, number],
     /** Distance along the wood from the trunk at which branches become fully leafy. */
     leafyAfter: 220,
-    leafSizeMin: 20,
-    leafSizeMax: 36,
-    /** Leaves fanned around each branch tip. */
-    tipLeaves: 7,
+    leafSizeMin: 30,
+    leafSizeMax: 54,
+    /** Leaf clumps around each branch tip. */
+    tipClumps: 3,
     /**
      * Background leaf clusters (hand-inked, faded greens) behind the wood: chance per leafy
      * segment, size, opacity. Kept sparse so every branch can be traced from trunk to tip.
      */
-    clusterChance: 0.45,
+    clusterChance: 0.6,
     clusterSizeMin: 100,
     clusterSizeMax: 150,
     clusterOpacity: 0.85,
@@ -138,8 +147,22 @@ export const GROWTH = {
     maxScale: 1.8,
     /** A young tree is shown up to this zoom so it fills the page. */
     firstViewMaxScale: 1.25,
-    /** The first view fits the whole tree, zooming out no further than this. */
+    /** The first view zooms out no further than this. */
     firstViewMinScale: 0.02,
+    /**
+     * How tall the tree stands on screen in the first view, as a fraction of the screen height,
+     * by number of paths (linear between points). Past the last point it keeps growing by
+     * heightPerPathAfter per path, beyond the screen: the user pans up to see the top.
+     */
+    heightOnScreen: [
+      [1, 0.3],
+      [5, 0.35],
+      [30, 0.6],
+      [80, 0.9],
+    ] as [number, number][],
+    heightPerPathAfter: 0.005,
+    /** Ground line this far above the bottom of the screen (plus the safe-area inset). */
+    groundFromBottom: 56,
     /** Empty paper kept around the tree when panning. */
     margin: 140,
     /** Path names never look smaller on screen than this fraction of their size at 100%. */
