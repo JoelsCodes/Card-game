@@ -1,4 +1,4 @@
-// A branch's entries, newest first. Share this branch on its own from here.
+// A branch's entries, newest first. Share this branch on its own from here, or grow a new path out of it.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -37,6 +37,10 @@ export default function BranchScreen() {
   const shared = branch.visibility === 'shared';
   const figs = entries ? figCount(entries) : 0;
   const newestFirst = entries ? [...entries].reverse() : null;
+  const parent = branch.parentBranchId ? tree?.branches.find((b) => b.id === branch.parentBranchId) : undefined;
+  const forks = tree?.branches.filter((b) => b.parentBranchId === branch.id).length ?? 0;
+  const forkHere = (entryId?: string) =>
+    router.push({ pathname: '/add', params: entryId ? { forkFrom: branch.id, forkEntry: entryId } : { forkFrom: branch.id } });
 
   return (
     <Page>
@@ -58,7 +62,13 @@ export default function BranchScreen() {
       <Text style={styles.meta}>
         {branch.entryCount} {branch.entryCount === 1 ? 'entry' : 'entries'}
         {figs > 0 ? ` · bearing ${figs} ${figs === 1 ? 'fig' : 'figs'}` : ''}
+        {forks > 0 ? ` · ${forks} ${forks === 1 ? 'path grew' : 'paths grew'} from here` : ''}
       </Text>
+      {parent && (
+        <Pressable onPress={() => router.replace(`/branch/${parent.id}`)} hitSlop={8}>
+          <Text style={styles.meta}>Grew out of “{parent.title}”</Text>
+        </Pressable>
+      )}
 
       {!newestFirst ? (
         <ActivityIndicator style={{ marginTop: 40 }} color={colors.ink} />
@@ -67,7 +77,7 @@ export default function BranchScreen() {
           data={newestFirst}
           keyExtractor={(e) => e.id}
           contentContainerStyle={styles.list}
-          renderItem={({ item }) => <EntryCard entry={item} />}
+          renderItem={({ item }) => <EntryCard entry={item} onBranchOff={() => forkHere(item.id)} />}
         />
       )}
 
@@ -79,12 +89,15 @@ export default function BranchScreen() {
         >
           <Text style={styles.addText}>+ Add to this path</Text>
         </Pressable>
+        <Pressable testID="fork-branch" onPress={() => forkHere()} hitSlop={8} style={styles.fork}>
+          <Text style={styles.forkText}>This led somewhere new? Grow a path from here</Text>
+        </Pressable>
       </View>
     </Page>
   );
 }
 
-function EntryCard({ entry }: { entry: Entry }) {
+function EntryCard({ entry, onBranchOff }: { entry: Entry; onBranchOff: () => void }) {
   const date = new Date(entry.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   return (
     <View style={styles.card}>
@@ -98,6 +111,9 @@ function EntryCard({ entry }: { entry: Entry }) {
           {entry.body}
         </Text>
       ) : null}
+      <Pressable testID={`branch-off-${entry.id}`} onPress={onBranchOff} hitSlop={8}>
+        <Text style={styles.branchOff}>Branch off here ↗</Text>
+      </Pressable>
     </View>
   );
 }
@@ -112,7 +128,7 @@ const styles = StyleSheet.create({
   shareOn: { backgroundColor: colors.leafDeep, borderColor: colors.leafDeep },
   shareText: { fontFamily: fonts.body, fontSize: 15, color: colors.inkSoft },
   shareTextOn: { color: colors.paper },
-  list: { padding: 20, gap: 14, paddingBottom: 100 },
+  list: { padding: 20, gap: 14, paddingBottom: 150 },
   card: {
     borderLeftWidth: 2,
     borderLeftColor: colors.leaf,
@@ -126,4 +142,7 @@ const styles = StyleSheet.create({
   footer: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 20, paddingBottom: 30 },
   add: { backgroundColor: colors.ink, borderRadius: 26, paddingVertical: 14, alignItems: 'center' },
   addText: { fontFamily: fonts.body, fontSize: 19, color: colors.paper },
+  fork: { alignItems: 'center', paddingTop: 12 },
+  forkText: { fontFamily: fonts.italic, fontSize: 16, color: colors.inkSoft, textDecorationLine: 'underline' },
+  branchOff: { fontFamily: fonts.italic, fontSize: 14, color: colors.inkFaint, marginTop: 6 },
 });

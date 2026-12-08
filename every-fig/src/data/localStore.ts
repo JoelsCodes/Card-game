@@ -6,7 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
 import { ART_COUNTS } from '../tree/art';
 import { newSegmentLook } from '../tree/random';
-import type { Branch, BranchOrigin, Entry, NewEntry, Profile, TreeData, Visibility } from '../types';
+import type { Branch, BranchOrigin, Entry, ForkFrom, NewEntry, Profile, TreeData, Visibility } from '../types';
 import { cleanName, validateNewEntry, type TreeStore } from './store';
 
 const KEY = 'everyfig:local:v1';
@@ -49,18 +49,32 @@ export class LocalStore implements TreeStore {
     if (!db.profile?.onboardedAt) return null;
     const branches = db.branches.map((b) => ({
       ...b,
+      parentBranchId: b.parentBranchId ?? null,
+      forkEntryId: b.forkEntryId ?? null,
       entryCount: db.entries.filter((e) => e.branchId === b.id).length,
     }));
     return { profile: db.profile, branches, segments: db.entries };
   }
 
-  private newBranch(db: LocalDb, title: string, origin: BranchOrigin): Branch {
+  private newBranch(db: LocalDb, title: string, origin: BranchOrigin, from?: ForkFrom | null): Branch {
     const t = this.now();
+    let parentBranchId: string | null = null;
+    let forkEntryId: string | null = null;
+    if (from) {
+      if (!db.branches.some((x) => x.id === from.branchId)) throw new Error('That path no longer exists.');
+      const pe = db.entries.filter((e) => e.branchId === from.branchId);
+      const at = from.entryId ? pe.find((e) => e.id === from.entryId) : pe[pe.length - 1];
+      if (from.entryId && !at) throw new Error('That entry is not on that path.');
+      parentBranchId = from.branchId;
+      forkEntryId = at?.id ?? null;
+    }
     const b: Branch = {
       id: randomUUID(),
       userId: db.userId,
       title: cleanName(title),
       origin,
+      parentBranchId,
+      forkEntryId,
       layoutSeed: Math.floor(Math.random() * 2 ** 31),
       visibility: 'private',
       entryCount: 0,
@@ -109,10 +123,10 @@ export class LocalStore implements TreeStore {
     await this.write();
   }
 
-  async createBranch(title: string, first: NewEntry) {
+  async createBranch(title: string, first: NewEntry, from?: ForkFrom | null) {
     validateNewEntry(first);
     const db = await this.read();
-    const branch = this.newBranch(db, title, 'path');
+    const branch = this.newBranch(db, title, 'path', from);
     const entry = this.newEntry(db, branch.id, first);
     await this.write();
     return { branch: { ...branch, entryCount: 1 }, entry };

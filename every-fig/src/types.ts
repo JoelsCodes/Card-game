@@ -16,6 +16,10 @@ export interface Branch {
   userId: string;
   title: string;
   origin: BranchOrigin;
+  /** Set when this path grew out of another path (a fork); null = grows from the trunk. */
+  parentBranchId: string | null;
+  /** The entry on the parent where this path split off (null = the parent's latest at the time). */
+  forkEntryId: string | null;
   layoutSeed: number;
   visibility: Visibility;
   entryCount: number;
@@ -47,6 +51,12 @@ export interface NewEntry {
   body?: string | null;
   /** Local file URI from the image picker, for photo entries. */
   photoUri?: string | null;
+}
+
+/** Where a new path grows from: the trunk (null) or another path, optionally at a given entry. */
+export interface ForkFrom {
+  branchId: string;
+  entryId?: string | null;
 }
 
 export interface TreeData {

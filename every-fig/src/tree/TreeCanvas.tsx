@@ -1,17 +1,27 @@
 /**
  * The storybook tree, drawn with Skia from the assets in assets/tree.
  * Drag to follow branches past the screen edge, pinch to zoom, tap a branch to open it.
+ *
+ * Wood is drawn by bending the straight hand-drawn images along each branch's curve
+ * (triangle meshes textured with the image), so every branch can wander and curl.
+ * Leaves and figs are batched into one atlas draw per image.
  */
 import {
+  Atlas,
   Canvas,
   Group,
   Image,
   ImageShader,
   Rect,
+  Skia,
   Text as SkText,
   useFont,
+  Vertices,
   type SkFont,
   type SkImage,
+  type SkPoint,
+  type SkRSXform,
+  type SkRect,
 } from '@shopify/react-native-skia';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
@@ -23,17 +33,17 @@ import {
   useCompetingGestures,
   useTapGesture,
 } from 'react-native-gesture-handler';
-import { useDerivedValue, useSharedValue, withDecay, withTiming, Easing } from 'react-native-reanimated';
+import { Extrapolation, interpolate, useDerivedValue, useSharedValue, withDecay, withTiming, Easing, type SharedValue } from 'react-native-reanimated';
 import { GROWTH } from '../config/growth';
 import type { Branch, EntrySegment } from '../types';
 import { ART_COUNTS, ART_METRICS, useTreeImages, type TreeImages } from './art';
-import { hitTestBranch, layoutTree, type BranchGeom, type SegmentGeom, type SpriteGeom, type TreeLayout } from './layout';
+import { hitTestBranch, layoutTree, type SpinePoint, type SpriteGeom, type Strip, type TreeLayout } from './layout';
 
 interface Props {
   branches: Branch[];
   segments: EntrySegment[];
   onBranchPress?: (branchId: string) => void;
-  /** When this changes, the view glides to that branch's tip (e.g. right after adding to it). */
+  /** When this changes, the view glides to that branch's end (e.g. right after adding to it). */
   focus?: { branchId: string; at: number } | null;
   /** Extra space at the bottom of the screen that UI covers (tab bar, buttons). */
   bottomInset?: number;
@@ -66,32 +76,30 @@ export function TreeCanvas({ branches, segments, onBranchPress, focus, bottomIns
     const b = layout.bounds;
     bounds.value = { minX: b.minX - m, maxX: b.maxX + m, minY: b.minY - m, maxY: b.maxY + bottomInset / 0.6, w: size.w, h: size.h };
     if (!placed.value) {
-      // First view: the whole tree if it fits; otherwise its crown, where the newest branches grow.
+      // First view: the whole tree if it fits; otherwise its top, where the newest branches grow.
       const top = 130; // room for the header
       const tb = layout.treeBounds;
       const treeW = Math.max(-tb.minX, tb.maxX) * 2;
       const treeH = tb.maxY - tb.minY;
       const room = size.h - bottomInset - top;
       const fit = Math.min((size.w - 24) / treeW, room / treeH);
-      const s = Math.min(GROWTH.view.firstViewMaxScale, Math.max(GROWTH.view.minScale, fit));
+      const s = Math.min(GROWTH.view.firstViewMaxScale, Math.max(GROWTH.view.firstViewMinScale, fit));
       scale.value = s;
       tx.value = size.w / 2;
-      // Fits: center it in the space under the header. Too tall: show the crown, where new branches grow.
       ty.value = fit >= s ? top + (room - treeH * s) / 2 - tb.minY * s : top - tb.minY * s;
       placed.value = true;
     }
   }, [layout, size, bottomInset, bounds, placed, scale, tx, ty]);
 
-  // Glide to a branch tip when asked (once per request).
+  // Glide to a branch's end when asked (once per request).
   const handledFocus = useRef(0);
   useEffect(() => {
     if (!focus || !size.w || handledFocus.current === focus.at) return;
     const br = layout.branches.find((b) => b.id === focus.branchId);
-    const end = br?.tip ?? br?.segments[br.segments.length - 1];
-    if (!end) return;
+    if (!br) return;
     const s = scale.value;
-    const targetX = clampAxis(size.w * (br!.side < 0 ? 0.62 : 0.38) - end.x1 * s, bounds.value.minX, bounds.value.maxX, size.w, s);
-    const targetY = clampAxis(size.h * 0.45 - end.y1 * s, bounds.value.minY, bounds.value.maxY, size.h, s);
+    const targetX = clampAxis(size.w * (br.side < 0 ? 0.62 : 0.38) - br.end.x * s, bounds.value.minX, bounds.value.maxX, size.w, s);
+    const targetY = clampAxis(size.h * 0.45 - br.end.y * s, bounds.value.minY, bounds.value.maxY, size.h, s);
     handledFocus.current = focus.at;
     const cfg = { duration: 900, easing: Easing.inOut(Easing.cubic) };
     tx.value = withTiming(targetX, cfg);
@@ -121,8 +129,7 @@ export function TreeCanvas({ branches, segments, onBranchPress, focus, bottomIns
       const b = bounds.value;
       const old = scale.value;
       const next = Math.min(GROWTH.view.maxScale, Math.max(GROWTH.view.minScale, old * e.scaleChange));
-      // Zoom around the fingers.
-      const k = next / old;
+      const k = next / old; // zoom around the fingers
       scale.value = next;
       tx.value = clampAxis(e.focalX - (e.focalX - tx.value) * k, b.minX, b.maxX, b.w, next);
       ty.value = clampAxis(e.focalY - (e.focalY - ty.value) * k, b.minY, b.maxY, b.h, next);
@@ -146,11 +153,7 @@ export function TreeCanvas({ branches, segments, onBranchPress, focus, bottomIns
 
   const gesture = useCompetingGestures(useSimultaneousGestures(pan, pinch), tap);
 
-  const transform = useDerivedValue(() => [
-    { translateX: tx.value },
-    { translateY: ty.value },
-    { scale: scale.value },
-  ]);
+  const transform = useDerivedValue(() => [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }]);
 
   return (
     <View style={styles.fill} onLayout={onLayout}>
@@ -163,7 +166,7 @@ export function TreeCanvas({ branches, segments, onBranchPress, focus, bottomIns
               </Rect>
             )}
             <Group transform={transform}>
-              <TreeDrawing layout={layout} images={images} font={font} />
+              <TreeDrawing layout={layout} images={images} font={font} scale={scale} />
             </Group>
           </Canvas>
         </View>
@@ -175,8 +178,8 @@ export function TreeCanvas({ branches, segments, onBranchPress, focus, bottomIns
 /** Allowed translate range for one axis, so the tree can't be dragged out of view. */
 function axisRange(min: number, max: number, viewport: number, s: number): [number, number] {
   'worklet';
-  const lo = viewport - max * s; // right/bottom edge of content at the viewport edge
-  const hi = -min * s; // left/top edge of content at 0
+  const lo = viewport - max * s;
+  const hi = -min * s;
   return lo <= hi ? [lo, hi] : [(lo + hi) / 2, (lo + hi) / 2];
 }
 
@@ -186,131 +189,235 @@ function clampAxis(v: number, min: number, max: number, viewport: number, s: num
   return Math.min(hi, Math.max(lo, v));
 }
 
+// ---- Meshes ------------------------------------------------------------------------------
+
+interface Mesh {
+  vertices: SkPoint[];
+  textures: SkPoint[];
+  indices: number[];
+}
+
+const newMesh = (): Mesh => ({ vertices: [], textures: [], indices: [] });
+
+/**
+ * Adds a strip of wood: the image's length runs along `pts`, its height across.
+ * `halfWidth(p)` is half the drawn image height at that point.
+ */
+function addStrip(mesh: Mesh, pts: SpinePoint[], img: SkImage, halfWidth: (p: SpinePoint) => number, flip: boolean, uAcross = false) {
+  if (pts.length < 2) return;
+  const W = img.width();
+  const H = img.height();
+  let total = 0;
+  const along = [0];
+  for (let j = 1; j < pts.length; j++) {
+    total += Math.hypot(pts[j].x - pts[j - 1].x, pts[j].y - pts[j - 1].y);
+    along.push(total);
+  }
+  const base = mesh.vertices.length;
+  pts.forEach((p, j) => {
+    const w = halfWidth(p);
+    // Normal to the travel direction: "left" of travel.
+    const nx = Math.sin(p.h);
+    const ny = -Math.cos(p.h);
+    mesh.vertices.push({ x: p.x + nx * w, y: p.y + ny * w }, { x: p.x - nx * w, y: p.y - ny * w });
+    const f = total > 0 ? along[j] / total : 0;
+    if (uAcross) {
+      // The trunk: image x runs across, image y runs from the bottom (roots) to the top.
+      const v = H * (1 - f);
+      mesh.textures.push({ x: 0, y: v }, { x: W, y: v });
+    } else {
+      const u = W * f;
+      const [a, b] = flip ? [H, 0] : [0, H];
+      mesh.textures.push({ x: u, y: a }, { x: u, y: b });
+    }
+  });
+  for (let j = 0; j < pts.length - 1; j++) {
+    const i = base + j * 2;
+    mesh.indices.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
+  }
+}
+
+/** One draw call: a mesh textured with an image. */
+function WoodMesh({ mesh, image }: { mesh: Mesh; image: SkImage }) {
+  if (!mesh.indices.length) return null;
+  return (
+    <Group>
+      <Vertices vertices={mesh.vertices} textures={mesh.textures} indices={mesh.indices} mode="triangles">
+        <ImageShader image={image} />
+      </Vertices>
+    </Group>
+  );
+}
+
+/** One atlas draw per image for many small sprites (leaves, figs, washes). */
+function sprites(items: SpriteGeom[], img: SkImage, anchor: { x: number; y: number }, angleOffset = 0) {
+  const w = img.width();
+  const h = img.height();
+  const rect: SkRect = Skia.XYWHRect(0, 0, w, h);
+  const ax = (anchor.x / 128) * w; // anchors are given for 128 px art; scale with the image
+  const ay = (anchor.y / 128) * h;
+  const sprites: SkRect[] = [];
+  const transforms: SkRSXform[] = [];
+  for (const s of items) {
+    sprites.push(rect);
+    transforms.push(Skia.RSXformFromRadians(s.size / w, s.angle + angleOffset, s.x, s.y, ax, ay));
+  }
+  return { sprites, transforms };
+}
+
+function byVariant(items: SpriteGeom[], n: number): SpriteGeom[][] {
+  const groups: SpriteGeom[][] = Array.from({ length: n }, () => []);
+  for (const s of items) groups[(s.variant - 1) % n].push(s);
+  return groups;
+}
+
 /** Static drawing of the whole tree in world coordinates. Memoized: panning doesn't re-render it. */
 const TreeDrawing = memo(function TreeDrawing({
   layout,
   images,
   font,
+  scale,
 }: {
   layout: TreeLayout;
   images: TreeImages;
   font: SkFont | null;
+  scale: SharedValue<number>;
 }) {
   const { trunk } = layout;
+  const wood = (p: SpinePoint) => p.t / ART_METRICS.woodFraction / 2;
+
+  // Wood meshes, batched per (depth, image). Deepest forks first so each tucks behind its parent.
+  const woodLayers = useMemo(() => {
+    const layers: { key: string; image: SkImage; mesh: Mesh }[] = [];
+    const depths = [...new Set(layout.branches.map((b) => b.depth))].sort((a, b) => b - a);
+    for (const d of depths) {
+      const byImg = new Map<SkImage, Mesh>();
+      const add = (img: SkImage | null, s: Strip) => {
+        if (!img) return;
+        const m = byImg.get(img) ?? newMesh();
+        byImg.set(img, m);
+        addStrip(m, s.points, img, wood, s.flip);
+      };
+      for (const br of layout.branches) {
+        if (br.depth !== d) continue;
+        for (const s of br.segments) add(images.segments[s.variant - 1], s);
+        if (br.tip) add(images.tip, br.tip);
+      }
+      let i = 0;
+      for (const [image, mesh] of byImg) layers.push({ key: `d${d}-${i++}`, image, mesh });
+    }
+    return layers;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, images.segments, images.tip]);
+
+  const roots = useMemo(() => {
+    const byImg = new Map<SkImage, Mesh>();
+    for (const r of trunk.roots) {
+      const img = images.segments[r.variant - 1];
+      if (!img) continue;
+      const m = byImg.get(img) ?? newMesh();
+      byImg.set(img, m);
+      addStrip(m, r.points, img, wood, r.flip);
+    }
+    return [...byImg];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trunk, images.segments]);
+
   const trunkImg = images.trunk[trunk.stage - 1];
-  const trunkW = trunk.baseWidth / ART_METRICS.trunkBaseFraction;
+  const trunkMesh = useMemo(() => {
+    if (!trunkImg) return null;
+    const m = newMesh();
+    const half = trunk.baseWidth / ART_METRICS.trunkBaseFraction / 2;
+    addStrip(m, trunk.spine, trunkImg, () => half, false, true);
+    return m;
+  }, [trunk, trunkImg]);
 
+  const leaderMesh = useMemo(() => {
+    if (!images.tip || !trunk.leader) return null;
+    const m = newMesh();
+    addStrip(m, trunk.leader.points, images.tip, wood, false);
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trunk, images.tip]);
+
+  const leafBatches = useMemo(
+    () =>
+      byVariant(layout.leaves, images.leaves.length).map((items, i) => {
+        const img = images.leaves[i];
+        return img && items.length ? { img, ...sprites(items, img, ART_METRICS.leafAnchor) } : null;
+      }),
+    [layout, images.leaves],
+  );
+  const washBatches = useMemo(
+    () =>
+      byVariant(layout.washes, images.washes.length).map((items, i) => {
+        const img = images.washes[i];
+        return img && items.length ? { img, ...sprites(items, img, { x: 64, y: 64 }) } : null;
+      }),
+    [layout, images.washes],
+  );
+  const figBatch = useMemo(() => {
+    const all = layout.branches.flatMap((b) => b.figs);
+    return images.fig && all.length ? { img: images.fig, ...sprites(all, images.fig, ART_METRICS.figAnchor) } : null;
+  }, [layout, images.fig]);
+
+  const g = layout.ground;
   return (
     <Group>
-      {/* Branches go behind the trunk so they appear to grow out of it. */}
-      {layout.branches.map((br) => (
-        <BranchWood key={br.id} br={br} images={images} />
-      ))}
-      {trunkImg && (
-        <Image
-          image={trunkImg}
-          x={-trunkW / 2}
-          y={-trunk.height}
-          width={trunkW}
-          height={trunk.height + ART_METRICS.trunkBelowGround}
-          fit="fill"
-        />
+      {/* Soft green air behind the crown. The branches stay in front, first and foremost. */}
+      <Group opacity={GROWTH.foliage.washOpacity}>
+        {washBatches.map((b, i) => b && <Atlas key={`w${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
+      </Group>
+      {images.ground && (
+        <Image image={images.ground} x={-g.width / 2} y={-g.height * ART_METRICS.groundHorizon} width={g.width} height={g.height} fit="fill" />
       )}
-      {/* The leader: the trunk's own growing tip. */}
-      {images.tip && (
-        <Wood
-          image={images.tip}
-          seg={{
-            entryId: '',
-            x0: 0,
-            y0: -trunk.height + 2,
-            x1: 0,
-            y1: -trunk.height - trunk.topWidth * 2.4,
-            angle: -Math.PI / 2,
-            length: trunk.topWidth * 2.4,
-            thickness: trunk.topWidth,
-            variant: 1,
-            flip: false,
-          }}
-          overlap={1}
-        />
-      )}
-      {layout.crownLeaves.map((l, i) => (
-        <Leaf key={`c${i}`} leaf={l} images={images} />
+      {roots.map(([img, mesh], i) => (
+        <WoodMesh key={`r${i}`} mesh={mesh} image={img} />
       ))}
-      {layout.branches.map((br) => (
-        <BranchFoliage key={br.id} br={br} images={images} font={font} />
+      {woodLayers.map((l) => (
+        <WoodMesh key={l.key} mesh={l.mesh} image={l.image} />
       ))}
+      {trunkMesh && trunkImg && <WoodMesh mesh={trunkMesh} image={trunkImg} />}
+      {leaderMesh && images.tip && <WoodMesh mesh={leaderMesh} image={images.tip} />}
+      {leafBatches.map((b, i) => b && <Atlas key={`l${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
+      {figBatch && <Atlas image={figBatch.img} sprites={figBatch.sprites} transforms={figBatch.transforms} />}
+      <Group>{font && layout.branches.map((br) => <Label key={br.id} title={br.title} label={br.label} font={font} scale={scale} />)}</Group>
     </Group>
   );
 });
 
-function Wood({ image, seg, overlap }: { image: SkImage; seg: SegmentGeom; overlap: number }) {
-  const h = seg.thickness / ART_METRICS.woodFraction;
-  const len = seg.length * overlap;
-  return (
-    <Group transform={[{ translateX: seg.x0 }, { translateY: seg.y0 }, { rotate: seg.angle }, { scaleY: seg.flip ? -1 : 1 }]}>
-      <Image image={image} x={-(len - seg.length) / 2} y={-h / 2} width={len} height={h} fit="fill" />
-    </Group>
-  );
-}
-
-const BranchWood = memo(function BranchWood({ br, images }: { br: BranchGeom; images: TreeImages }) {
-  return (
-    <Group>
-      {br.segments.map((s) => {
-        const img = images.segments[s.variant - 1];
-        return img ? <Wood key={s.entryId} image={img} seg={s} overlap={ART_METRICS.segmentOverlap} /> : null;
-      })}
-      {br.tip && images.tip && <Wood image={images.tip} seg={br.tip} overlap={1.02} />}
-    </Group>
-  );
-});
-
-function Leaf({ leaf, images }: { leaf: SpriteGeom; images: TreeImages }) {
-  const img = images.leaves[leaf.variant - 1];
-  if (!img) return null;
-  return (
-    <Group transform={[{ translateX: leaf.x }, { translateY: leaf.y }, { rotate: leaf.angle }]}>
-      <Image image={img} x={0} y={-leaf.size / 2} width={leaf.size} height={leaf.size} fit="contain" />
-    </Group>
-  );
-}
-
-const BranchFoliage = memo(function BranchFoliage({
-  br,
-  images,
+/**
+ * A path's name. Kept readable on screen when zoomed out (it grows in world units),
+ * and faded away when zoomed so far out that names would pile up.
+ */
+function Label({
+  title,
+  label,
   font,
+  scale,
 }: {
-  br: BranchGeom;
-  images: TreeImages;
-  font: SkFont | null;
+  title: string;
+  label: { x: number; y: number; align: 'left' | 'right' };
+  font: SkFont;
+  scale: SharedValue<number>;
 }) {
-  const title = br.title.length > 30 ? br.title.slice(0, 29).trimEnd() + '…' : br.title;
-  const labelW = font ? font.getTextWidth(title) : 0;
+  const text = title.length > 30 ? title.slice(0, 29).trimEnd() + '…' : title;
+  const w = font.getTextWidth(text);
+  const { x, y } = label;
+  const V = GROWTH.view;
+  const transform = useDerivedValue(() => {
+    const k = Math.max(1, V.labelMinScreenScale / scale.value);
+    return [{ translateX: x }, { translateY: y }, { scale: k }, { translateX: -x }, { translateY: -y }];
+  });
+  const opacity = useDerivedValue(() =>
+    interpolate(scale.value, [V.labelFadeOutScale, V.labelFadeInScale], [0, 1], Extrapolation.CLAMP),
+  );
   return (
-    <Group>
-      {br.leaves.map((l, i) => (
-        <Leaf key={i} leaf={l} images={images} />
-      ))}
-      {images.fig &&
-        br.figs.map((f, i) => (
-          <Group key={`f${i}`} transform={[{ translateX: f.x }, { translateY: f.y }, { rotate: f.angle }]}>
-            <Image image={images.fig!} x={-f.size / 2} y={-f.size * 0.08} width={f.size} height={f.size} fit="contain" />
-          </Group>
-        ))}
-      {font && (
-        <SkText
-          x={br.label.align === 'left' ? br.label.x : br.label.x - labelW}
-          y={br.label.y}
-          text={title}
-          font={font}
-          color="#4a3a2c"
-        />
-      )}
+    <Group transform={transform} opacity={opacity}>
+      <SkText x={label.align === 'left' ? x : x - w} y={y} text={text} font={font} color="#4a3a2c" />
     </Group>
   );
-});
+}
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },

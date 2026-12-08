@@ -45,5 +45,6 @@ Docs: https://docs.expo.dev/eas/index.md
 - See README.md for layout, data model and tests. Routes are in `src/app/`.
 - Growth numbers live only in `src/config/growth.ts`; the tree layout (`src/tree/layout.ts`) is pure and unit tested.
 - Never add a decay/wither state: branches always look healthy.
+- Branches always grow from the trunk or from another branch (forks), never from foliage; keep foliage behind or along the wood so branches stay first.
 - Tree art in `assets/tree/` keeps its file names; `src/tree/art.ts` lists variants.
 - Before pushing: `npm run typecheck`, `npm test`, the web e2e (`tests/e2e/web.js`) and `supabase/tests/run.sh`.

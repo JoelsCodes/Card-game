@@ -1,4 +1,5 @@
 // Add an entry: to a new path (new branch) or an existing one (that branch grows).
+// A new path grows from the trunk, or out of another path when that path led to it.
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
@@ -17,12 +18,14 @@ const KINDS: { kind: EntryKind; label: string }[] = [
 ];
 
 export default function AddScreen() {
-  const params = useLocalSearchParams<{ branchId?: string }>();
+  const params = useLocalSearchParams<{ branchId?: string; forkFrom?: string; forkEntry?: string }>();
   const { tree, addEntry, createBranch } = useTree();
   const branches = [...(tree?.branches ?? [])].sort((a, b) => (a.lastGrownAt < b.lastGrownAt ? 1 : -1));
 
   const [target, setTarget] = useState<string>(params.branchId ?? NEW);
   const [pathTitle, setPathTitle] = useState('');
+  /** '' = the trunk; otherwise the path this one grows out of. */
+  const [growFrom, setGrowFrom] = useState<string>(params.forkFrom ?? '');
   const [kind, setKind] = useState<EntryKind>('note');
   const [name, setName] = useState('');
   const [body, setBody] = useState('');
@@ -44,7 +47,12 @@ export default function AddScreen() {
     setError(null);
     const entry = { kind, name, body: kind === 'photo' ? body || null : body, photoUri };
     try {
-      if (isNew) await createBranch(pathTitle, entry);
+      if (isNew) {
+        const from = growFrom
+          ? { branchId: growFrom, entryId: growFrom === params.forkFrom ? (params.forkEntry ?? null) : null }
+          : null;
+        await createBranch(pathTitle, entry, from);
+      }
       else await addEntry(target, entry);
       router.back();
     } catch (e) {
@@ -86,6 +94,24 @@ export default function AddScreen() {
               maxLength={80}
               style={styles.leftInput}
             />
+          )}
+          {isNew && branches.length > 0 && (
+            <>
+              <Text style={styles.label}>Grows from</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pills}>
+                <Pill testID="from-trunk" label="The trunk" on={growFrom === ''} onPress={() => setGrowFrom('')} />
+                {branches.map((b) => (
+                  <Pill key={b.id} testID={`from-${b.id}`} label={b.title} on={growFrom === b.id} onPress={() => setGrowFrom(b.id)} />
+                ))}
+              </ScrollView>
+              <Text style={styles.hint}>
+                {growFrom
+                  ? params.forkEntry && growFrom === params.forkFrom
+                    ? 'It will branch off where you chose on that path.'
+                    : 'It will branch off where that path is now.'
+                  : 'A brand-new branch from the trunk. The tree grows a little taller to make room.'}
+              </Text>
+            </>
           )}
 
           <Text style={styles.label}>What is it?</Text>
@@ -162,6 +188,7 @@ const styles = StyleSheet.create({
   cancel: { fontFamily: fonts.italic, fontSize: 17, color: colors.inkSoft },
   left: { textAlign: 'left' },
   label: { fontFamily: fonts.italic, fontSize: 16, color: colors.inkSoft, marginTop: 8 },
+  hint: { fontFamily: fonts.italic, fontSize: 14, color: colors.inkFaint, marginTop: -6 },
   pills: { gap: 8, paddingRight: 24 },
   kinds: { flexDirection: 'row', gap: 8 },
   pill: {

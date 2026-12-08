@@ -21,6 +21,8 @@ const SPECS = [
   ...[1, 2, 3, 4, 5, 6].map((v) => ({ name: `branch_segment_${v}.png`, w: 512, h: 96, kind: 'segment', variant: v })),
   { name: 'branch_tip.png', w: 192, h: 96, kind: 'tip' },
   ...[1, 2, 3].map((v) => ({ name: `leaf_${v}.png`, w: 128, h: 128, kind: 'leaf', variant: v })),
+  ...[1, 2, 3].map((v) => ({ name: `foliage_wash_${v}.png`, w: 256, h: 256, kind: 'wash', variant: v })),
+  { name: 'ground.png', w: 768, h: 240, kind: 'ground' },
   { name: 'fig.png', w: 128, h: 128, kind: 'fig' },
   { name: 'paper_texture.png', w: 512, h: 512, kind: 'paper' },
 ];
@@ -154,7 +156,8 @@ function draw(spec) {
     for (let i = 0; i < marks; i++) {
       const t = R() * 0.95, half = top + (base - top) * t;
       const x = W / 2 + (R() - 0.5) * half * 1.5, y = t * H, len = 20 + R() * (30 + s * 14);
-      ink(() => { g.moveTo(x, y); g.quadraticCurveTo(x + wobble(10), y + len / 2, x + wobble(6), y + len); }, 1 + R() * 0.8, 0.45);
+      const sw = (6 + R() * 10) * (R() < 0.5 ? -1 : 1);
+      ink(() => { g.moveTo(x, y); g.bezierCurveTo(x + sw, y + len * 0.33, x - sw, y + len * 0.66, x + wobble(6), y + len); }, 1 + R() * 0.8, 0.45);
     }
     // Roots
     for (let i = 0; i < 2 + s; i++) {
@@ -225,6 +228,68 @@ function draw(spec) {
       ink(() => { g.moveTo(x, H / 2); g.lineTo(x + 12, H / 2 + width * 0.6); }, 0.8, 0.4);
     }
     ink(() => { g.moveTo(0, H / 2); g.lineTo(10, H / 2); }, 1.6, 0.8);
+  }
+
+  if (spec.kind === 'wash') {
+    // A soft, loose watercolor bloom of greens with a few faint leaf shapes: atmosphere, not a solid mass.
+    const W = c.width, H = c.height, v = spec.variant;
+    const greens = [
+      ['rgba(120,165,90,0.20)', 'rgba(80,125,65,0.14)', 'rgba(175,200,120,0.18)'],
+      ['rgba(100,150,85,0.20)', 'rgba(65,110,60,0.14)', 'rgba(160,190,110,0.18)'],
+      ['rgba(140,170,95,0.20)', 'rgba(95,130,70,0.14)', 'rgba(190,205,130,0.18)'],
+    ][v - 1];
+    for (let i = 0; i < 6; i++) {
+      const a = R() * Math.PI * 2, d = R() * 50, r = 40 + R() * 40;
+      const x = W / 2 + Math.cos(a) * d, y = H / 2 + Math.sin(a) * d * 0.8;
+      const grd = g.createRadialGradient(x, y, 0, x, y, r);
+      grd.addColorStop(0, greens[i % 3]);
+      grd.addColorStop(0.7, greens[(i + 1) % 3]);
+      grd.addColorStop(1, 'rgba(120,160,90,0)');
+      g.fillStyle = grd;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+    for (let i = 0; i < 7; i++) {
+      const x = W / 2 + (R() - 0.5) * W * 0.55, y = H / 2 + (R() - 0.5) * H * 0.5, a = R() * Math.PI * 2, l = 10 + R() * 8;
+      const leaf = () => {
+        g.moveTo(x, y);
+        g.quadraticCurveTo(x + Math.cos(a + 0.6) * l, y + Math.sin(a + 0.6) * l, x + Math.cos(a) * l * 1.7, y + Math.sin(a) * l * 1.7);
+        g.quadraticCurveTo(x + Math.cos(a - 0.6) * l, y + Math.sin(a - 0.6) * l, x, y);
+      };
+      wash(leaf, 'rgba(90,140,70,0.22)', 2, 1, 1);
+    }
+  }
+
+  if (spec.kind === 'ground') {
+    // A low grassy mound; the horizon (where the trunk stands) is at 32% of the height.
+    const W = c.width, H = c.height, hz = H * 0.32;
+    const mound = () => {
+      g.moveTo(0, H * 0.62);
+      g.bezierCurveTo(W * 0.2, hz + 6, W * 0.35, hz - 4, W / 2, hz - 6);
+      g.bezierCurveTo(W * 0.65, hz - 4, W * 0.8, hz + 6, W, H * 0.62);
+      g.bezierCurveTo(W * 0.8, H * 0.95, W * 0.2, H * 0.95, 0, H * 0.62);
+    };
+    wash(mound, 'rgba(120,160,80,0.30)', 6, 6, 6);
+    wash(() => g.ellipse(W / 2, hz + 30, W * 0.3, 26, 0, 0, Math.PI * 2), 'rgba(90,120,60,0.22)', 3, 4, 8);
+    // Grass tufts along the top of the mound.
+    for (let i = 0; i < 90; i++) {
+      const x = W * (0.06 + R() * 0.88);
+      const t = Math.abs(x - W / 2) / (W / 2);
+      const y = hz - 4 + t * t * (H * 0.3) + R() * 30;
+      const l = 8 + R() * 14;
+      ink(() => { g.moveTo(x, y); g.quadraticCurveTo(x + (R() - 0.5) * 8, y - l * 0.6, x + (R() - 0.5) * 10, y - l); }, 1, 0.45);
+    }
+    // Tiny flowers.
+    for (let i = 0; i < 16; i++) {
+      const x = W * (0.1 + R() * 0.8), t = Math.abs(x - W / 2) / (W / 2), y = hz + t * t * (H * 0.3) + R() * 40;
+      const col = R() < 0.5 ? 'rgba(250,245,235,0.9)' : 'rgba(235,190,90,0.85)';
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2;
+        wash(() => g.arc(x + Math.cos(a) * 3, y + Math.sin(a) * 3, 2.4, 0, Math.PI * 2), col, 1, 0, 0.3);
+      }
+      ink(() => g.arc(x, y, 1.2, 0, Math.PI * 2), 0.8, 0.5);
+    }
   }
 
   if (spec.kind === 'fig') {

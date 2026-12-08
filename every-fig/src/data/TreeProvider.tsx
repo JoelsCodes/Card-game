@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import type { Branch, Entry, NewEntry, TreeData, Visibility } from '../types';
+import type { Branch, Entry, ForkFrom, NewEntry, TreeData, Visibility } from '../types';
 import { LocalStore } from './localStore';
 import type { TreeStore } from './store';
 import { supabase } from './supabase';
@@ -18,7 +18,7 @@ interface TreeContextValue {
   lastGrown: { branchId: string; at: number } | null;
   reload(): Promise<void>;
   completeOnboarding(name: string, choices: string[], trying: string): Promise<void>;
-  createBranch(title: string, first: NewEntry): Promise<{ branch: Branch; entry: Entry }>;
+  createBranch(title: string, first: NewEntry, from?: ForkFrom | null): Promise<{ branch: Branch; entry: Entry }>;
   addEntry(branchId: string, entry: NewEntry): Promise<Entry>;
   listEntries(branchId: string): Promise<Entry[]>;
   setTreeVisibility(v: Visibility): Promise<void>;
@@ -64,8 +64,8 @@ export function TreeProvider({ children }: { children: React.ReactNode }) {
         await store.completeOnboarding(name, choices, trying);
         await reload();
       },
-      async createBranch(title, first) {
-        const res = await store.createBranch(title, first);
+      async createBranch(title, first, from) {
+        const res = await store.createBranch(title, first, from);
         await reload();
         setLastGrown(res.branch.id);
         return res;

@@ -139,4 +139,48 @@ select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
 select pg_temp.check((select count(*) from storage.objects where name like '00000000-0000-0000-0000-00000000000a/%') = 1, 'photo on a shared branch is visible');
 select pg_temp.check((select count(*) from profiles where id <> auth.uid()) = 1, 'Ana visible again via shared branch');
 select pg_temp.check((select count(*) from feed_items) = 1, 'feed lists only what is shared now');
+-- Forks: a path can grow out of another of your own paths.
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+insert into branches (user_id, title, origin, parent_branch_id)
+  select auth.uid(), 'Poetry readings', 'path', id from branches where title = 'Poet';
+select pg_temp.check(
+  (select f.fork_entry_id = (select e.id from entries e where e.branch_id = p.id order by e.created_at desc, e.id desc limit 1)
+     from branches f join branches p on p.id = f.parent_branch_id where f.title = 'Poetry readings'),
+  'a fork defaults to the parent path''s latest entry');
+do $$ begin
+  begin
+    update branches set parent_branch_id = (select id from branches where title = 'Poetry readings') where title = 'Poet';
+    raise exception 'FAILED: fork loop allowed';
+  exception when raise_exception then
+    if sqlerrm like 'FAILED%' then raise; end if;
+    raise notice 'ok   a path cannot grow from its own fork';
+  end;
+  begin
+    update branches set fork_entry_id = (select e.id from entries e join branches b on b.id = e.branch_id where b.title <> 'Poet' limit 1)
+      where title = 'Poetry readings';
+    raise exception 'FAILED: fork entry from another path allowed';
+  exception when raise_exception then
+    if sqlerrm like 'FAILED%' then raise; end if;
+    raise notice 'ok   the fork entry must be on the parent path';
+  end;
+end $$;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+do $$ begin
+  begin
+    insert into branches (user_id, title, origin, parent_branch_id)
+      values (auth.uid(), 'Borrowed', 'path', (select id from branches where title = 'Poet'));
+    raise exception 'FAILED: forked from someone else''s path';
+  exception when raise_exception then
+    if sqlerrm like 'FAILED%' then raise; end if;
+    raise notice 'ok   you cannot grow a path from someone else''s path (even a shared one)';
+  end;
+end $$;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+delete from branches where title = 'Poet';
+select pg_temp.check(
+  (select parent_branch_id is null and fork_entry_id is null from branches where title = 'Poetry readings'),
+  'when a parent path is deleted, its forks grow from the trunk');
 \warn all RLS checks passed

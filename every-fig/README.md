@@ -66,7 +66,7 @@ scripts/make-placeholder-art.js
 | Table | What it holds |
 |---|---|
 | `profiles` | one per user: `display_name`, `tree_visibility` (private / shared), `onboarded_at` |
-| `branches` | a path: `title`, `origin` (choice / trying / path), `layout_seed`, `visibility`, `entry_count`, `last_grown_at` |
+| `branches` | a path: `title`, `origin` (choice / trying / path), `parent_branch_id` + `fork_entry_id` (set when the path grew out of another path), `layout_seed`, `visibility`, `entry_count`, `last_grown_at` |
 | `entries` | one segment each: `kind` (note / photo / journal), `name` (required), `body`, `photo_path`, and the segment's look: `segment_variant`, `segment_scale` (0.85-1.15), `segment_angle` (degrees) |
 | `follows` | `follower_id` -> `followee_id` |
 | `photo_limits`, `default_photo_limits` | per-user photo quota; no row / null = unlimited |
@@ -76,6 +76,9 @@ scripts/make-placeholder-art.js
 - The segment's random look is chosen **once** when the entry is saved and stored, so the tree
   looks identical on every device and never shuffles.
 - There is no decay state anywhere: branches never wither.
+- **Forks** (`*_branch_forks.sql`): a path can grow out of another of the same user's paths, at one
+  of its entries (default: its latest). A trigger blocks loops and other people's paths; deleting
+  the parent moves its forks back to the trunk.
 - Photos live in the private `entry-photos` bucket at `{user_id}/{entry_id}.jpg`. The upload
   policy calls `photo_quota_ok()`; to limit storage later, set `default_photo_limits` or add a
   `photo_limits` row. No payments or ads.
@@ -86,11 +89,18 @@ scripts/make-placeholder-art.js
 
 All numbers are in `src/config/growth.ts`.
 
-- A **new path** is a new branch off the trunk, alternating sides, older branches lower.
-- Each **entry** adds one segment: a random segment image, 85-115% of the base length, bent a few
-  degrees. Leaves appear here and there (chosen from the entry id, so they never move).
-- The trunk gets **taller** with every entry and every branch, and **thicker** with every branch,
-  looking mature at about 30 branches (`trunk.matureBranches`). Trunk art steps through 5 stages.
+- Every path grows from the tree itself: a **new path** is a branch off the trunk (alternating
+  sides, newer ones higher), or a **fork** out of another path where that path led somewhere new
+  ("Branch off here" on a path's page). Nothing grows out of the foliage.
+- The trunk gets **taller** with every entry and every branch from it, so there is always room for
+  the next one, and **thicker** with every branch (mature at about 30, `trunk.matureBranches`,
+  then it keeps going). Trunk art steps through 5 stages.
+- Each **entry** adds one curved segment (85-115% of the base length). Branches wander in slow
+  waves and most end in a curl; wood thickness follows how much grows beyond each point, so limbs
+  taper to twigs. The straight hand-drawn images are bent along these curves (Skia meshes).
+- **Foliage** never hides the branches: leaves sit along the outer wood and fan around the tips,
+  with soft watercolor washes *behind* the wood. More branches = a fuller head of leaves.
+- Path names keep a readable size on screen and fade out when zoomed far out.
 - A branch bears **figs** from `figs.minEntries` (5) entries, one more every 3 entries.
   `figs.minDaysSpan` can require the entries to span some days.
 - Drag to follow branches past the screen edge, pinch to zoom, tap a branch (or its label or figs)

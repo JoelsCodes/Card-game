@@ -3,8 +3,9 @@
  * The files there now are PLACEHOLDERS (see assets/tree/README.md and
  * placeholders.json); drop in the hand-drawn art with the same names.
  *
- * To add or remove a variant, edit the arrays below: the layout picks
- * variants by count, so nothing else needs to change.
+ * Wood (trunk, segments, tips, roots) is drawn by bending these images along
+ * smooth curves, so straight hand-drawn pieces become organic branches.
+ * To add or remove a variant, edit the arrays below: nothing else changes.
  */
 import { useImage, type SkImage } from '@shopify/react-native-skia';
 
@@ -30,26 +31,36 @@ export const TREE_ART = {
     require('../../assets/tree/leaf_2.png'),
     require('../../assets/tree/leaf_3.png'),
   ],
+  /** Soft watercolor foliage washes, drawn faintly behind the branches. */
+  washes: [
+    require('../../assets/tree/foliage_wash_1.png'),
+    require('../../assets/tree/foliage_wash_2.png'),
+    require('../../assets/tree/foliage_wash_3.png'),
+  ],
   fig: require('../../assets/tree/fig.png'),
+  ground: require('../../assets/tree/ground.png'),
   paper: require('../../assets/tree/paper_texture.png'),
 };
 
 /** Drawing conventions shared with the artist (README.md in assets/tree). */
 export const ART_METRICS = {
-  /** In segment and tip images, the wood is this fraction of the image height. */
+  /** In segment, tip and root images, the wood is this fraction of the image height. */
   woodFraction: 0.6,
-  /** Segments are drawn this much longer than their step so joins overlap. */
-  segmentOverlap: 1.06,
   /** In trunk images, the trunk is this fraction of the image width just above the roots. */
   trunkBaseFraction: 0.72,
-  /** And extends this far below the ground line, in points. */
-  trunkBelowGround: 18,
+  /** Sprite anchors, in image pixels: leaf stem (left middle), fig stem (top center), wash center. */
+  leafAnchor: { x: 0, y: 64 },
+  figAnchor: { x: 64, y: 4 },
+  washAnchor: { x: 128, y: 128 },
+  /** The ground image's horizon (where the trunk stands), as a fraction of its height. */
+  groundHorizon: 0.32,
 };
 
 export const ART_COUNTS = {
   segmentVariants: TREE_ART.segments.length,
   leafVariants: TREE_ART.leaves.length,
   trunkStages: TREE_ART.trunkStages.length,
+  washVariants: TREE_ART.washes.length,
 };
 
 export interface TreeImages {
@@ -57,7 +68,9 @@ export interface TreeImages {
   segments: (SkImage | null)[];
   tip: SkImage | null;
   leaves: (SkImage | null)[];
+  washes: (SkImage | null)[];
   fig: SkImage | null;
+  ground: SkImage | null;
   paper: SkImage | null;
 }
 
@@ -68,7 +81,9 @@ export function useTreeImages(): TreeImages {
     segments: TREE_ART.segments.map((src) => useImage(src)),
     tip: useImage(TREE_ART.tip),
     leaves: TREE_ART.leaves.map((src) => useImage(src)),
+    washes: TREE_ART.washes.map((src) => useImage(src)),
     fig: useImage(TREE_ART.fig),
+    ground: useImage(TREE_ART.ground),
     paper: useImage(TREE_ART.paper),
   };
 }

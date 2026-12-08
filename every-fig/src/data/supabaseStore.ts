@@ -1,6 +1,6 @@
 import { randomUUID } from 'expo-crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Branch, Entry, EntrySegment, NewEntry, Profile, TreeData, Visibility } from '../types';
+import type { Branch, Entry, EntrySegment, ForkFrom, NewEntry, Profile, TreeData, Visibility } from '../types';
 import { PHOTO_BUCKET } from './supabase';
 import { cleanName, QuotaError, validateNewEntry, type TreeStore } from './store';
 
@@ -18,6 +18,8 @@ const toBranch = (r: Row): Branch => ({
   userId: r.user_id,
   title: r.title,
   origin: r.origin,
+  parentBranchId: r.parent_branch_id ?? null,
+  forkEntryId: r.fork_entry_id ?? null,
   layoutSeed: r.layout_seed,
   visibility: r.visibility,
   entryCount: r.entry_count,
@@ -88,12 +90,18 @@ export class SupabaseStore implements TreeStore {
     if (error) throw error;
   }
 
-  async createBranch(title: string, first: NewEntry) {
+  async createBranch(title: string, first: NewEntry, from?: ForkFrom | null) {
     const uid = await this.uid();
     validateNewEntry(first);
     const { data, error } = await this.db
       .from('branches')
-      .insert({ user_id: uid, title: cleanName(title), origin: 'path' })
+      .insert({
+        user_id: uid,
+        title: cleanName(title),
+        origin: 'path',
+        parent_branch_id: from?.branchId ?? null,
+        fork_entry_id: from?.entryId ?? null, // the database fills in the parent's latest
+      })
       .select('*')
       .single();
     if (error) throw error;

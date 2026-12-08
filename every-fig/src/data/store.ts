@@ -1,4 +1,4 @@
-import type { Branch, Entry, NewEntry, TreeData, Visibility } from '../types';
+import type { Branch, Entry, ForkFrom, NewEntry, TreeData, Visibility } from '../types';
 
 /** Everything the app reads or writes. Two implementations: Supabase and local (dev). */
 export interface TreeStore {
@@ -8,8 +8,11 @@ export interface TreeStore {
   /** The signed-in user's tree, or null if they have not finished onboarding. */
   loadTree(): Promise<TreeData | null>;
   completeOnboarding(name: string, choices: string[], trying: string): Promise<void>;
-  /** A new path: a new branch off the trunk, with its first entry. */
-  createBranch(title: string, first: NewEntry): Promise<{ branch: Branch; entry: Entry }>;
+  /**
+   * A new path with its first entry: a new branch off the trunk, or (with `from`) a fork
+   * growing out of another path, at a given entry or at that path's latest.
+   */
+  createBranch(title: string, first: NewEntry, from?: ForkFrom | null): Promise<{ branch: Branch; entry: Entry }>;
   /** Adding to an existing path makes it one segment longer. */
   addEntry(branchId: string, entry: NewEntry): Promise<Entry>;
   listEntries(branchId: string): Promise<Entry[]>;
