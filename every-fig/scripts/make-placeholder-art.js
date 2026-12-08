@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Draws PLACEHOLDER tree art into assets/tree/ using a headless browser canvas.
- * The real hand-drawn ink + watercolor art should replace these files one for one
- * (same names, same sizes and anchor conventions; see assets/tree/README.md).
+ * Real ink + watercolor art does not replace these files: it goes in assets/tree/raw/ and
+ * scripts/process-tree-art.js turns it into assets/tree/art/ (see assets/tree/README.md).
+ * Each piece without real art keeps drawing its placeholder from here.
  *
  * Usage: NODE_PATH=$(npm root -g) node scripts/make-placeholder-art.js
  * Never overwrites real art: placeholders.json records the hash of every placeholder

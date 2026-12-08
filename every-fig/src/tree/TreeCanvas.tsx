@@ -247,7 +247,7 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
           <Canvas style={styles.fill}>
             {images.paper && (
               <Rect x={0} y={0} width={size.w} height={size.h}>
-                <ImageShader image={images.paper} tx="repeat" ty="repeat" fit="none" rect={{ x: 0, y: 0, width: 512, height: 512 }} />
+                <ImageShader image={images.paper} tx="repeat" ty="repeat" fit="fill" rect={{ x: 0, y: 0, width: 512, height: 512 }} />
               </Rect>
             )}
             <Group transform={transform}>
@@ -264,7 +264,7 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
                 }
               >
                 <Rect x={0} y={0} width={size.w} height={topInset + 24}>
-                  <ImageShader image={images.paper} tx="repeat" ty="repeat" fit="none" rect={{ x: 0, y: 0, width: 512, height: 512 }} />
+                  <ImageShader image={images.paper} tx="repeat" ty="repeat" fit="fill" rect={{ x: 0, y: 0, width: 512, height: 512 }} />
                 </Rect>
               </Mask>
             )}
@@ -496,10 +496,17 @@ const TreeDrawing = memo(function TreeDrawing({
       }),
     [layout, images.clusters],
   );
-  const figBatch = useMemo(() => {
-    const all = layout.branches.flatMap((b) => b.figs);
-    return images.fig && all.length ? { img: images.fig, ...sprites(all, images.fig, ART_METRICS.figAnchor) } : null;
-  }, [layout, images.fig]);
+  const figBatches = useMemo(
+    () =>
+      byVariant(
+        layout.branches.flatMap((b) => b.figs),
+        images.figs.length,
+      ).map((items, i) => {
+        const img = images.figs[i];
+        return img && items.length ? { img, ...sprites(items, img, ART_METRICS.figAnchor) } : null;
+      }),
+    [layout, images.figs],
+  );
 
   const g = layout.ground;
   return (
@@ -509,7 +516,7 @@ const TreeDrawing = memo(function TreeDrawing({
         {clusterBatches.map((b, i) => b && <Atlas key={`c${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
       </Group>
       {images.ground && (
-        <Image image={images.ground} x={-g.width / 2} y={-g.height * ART_METRICS.groundHorizon} width={g.width} height={g.height} fit="fill" />
+<Image image={images.ground} x={-g.width / 2} y={-g.height * ART_METRICS.groundHorizon} width={g.width} height={g.height} fit="fill" />
       )}
       {roots.map(([img, mesh], i) => (
         <WoodMesh key={`r${i}`} mesh={mesh} image={img} />
@@ -521,7 +528,7 @@ const TreeDrawing = memo(function TreeDrawing({
       {leadTip && images.tip && <WoodMesh mesh={leadTip} image={images.tip} />}
       {grassBatches.map((b, i) => b && <Atlas key={`g${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
       {leafBatches.map((b, i) => b && <Atlas key={`l${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
-      {figBatch && <Atlas image={figBatch.img} sprites={figBatch.sprites} transforms={figBatch.transforms} />}
+      {figBatches.map((b, i) => b && <Atlas key={`f${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
     </Group>
   );
 });

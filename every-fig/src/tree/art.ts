@@ -1,15 +1,17 @@
 /**
  * Tree art manifest. Every image the tree draws comes from assets/tree.
- * The files there now are PLACEHOLDERS (see assets/tree/README.md and
- * placeholders.json); drop in the hand-drawn art with the same names.
+ * Real art: put the hand-made pieces in assets/tree/raw/ and run scripts/process-tree-art.js.
+ * It writes them to assets/tree/art/ (at 2x and 3x) and lists them in art.generated.ts; each
+ * piece without a real version keeps its PLACEHOLDER (assets/tree/*.png, see README.md there).
  *
  * Wood (trunk, segments, tips, roots) is drawn by bending these images along
  * smooth curves, so straight hand-drawn pieces become organic branches.
  * To add or remove a variant, edit the arrays below: nothing else changes.
  */
 import { useImage, type SkImage } from '@shopify/react-native-skia';
+import { REAL_ART } from './art.generated';
 
-export const TREE_ART = {
+const PLACEHOLDER = {
   trunkStages: [
     require('../../assets/tree/trunk_stage_1.png'),
     require('../../assets/tree/trunk_stage_2.png'),
@@ -48,6 +50,20 @@ export const TREE_ART = {
   paper: require('../../assets/tree/paper_texture.png'),
 };
 
+/** Real art where it exists, piece by piece; leaves and figs use all real versions, or else the placeholders. */
+export const TREE_ART = {
+  trunkStages: PLACEHOLDER.trunkStages.map((p, i) => REAL_ART.trunkStages[i] ?? p),
+  segments: PLACEHOLDER.segments.map((p, i) => REAL_ART.segments[i] ?? p),
+  tip: REAL_ART.tip ?? PLACEHOLDER.tip,
+  leaves: REAL_ART.leaves.length ? REAL_ART.leaves : PLACEHOLDER.leaves,
+  clusters: PLACEHOLDER.clusters.map((p, i) => REAL_ART.clusters[i] ?? p),
+  grass: PLACEHOLDER.grass.map((p, i) => REAL_ART.grass[i] ?? p),
+  /** 1 to 5 fig drawings; each fig's drawing comes from its path's stored seed. */
+  figs: REAL_ART.figs.length ? REAL_ART.figs : [PLACEHOLDER.fig],
+  ground: REAL_ART.ground ?? PLACEHOLDER.ground,
+  paper: REAL_ART.paper ?? PLACEHOLDER.paper,
+};
+
 /** Drawing conventions shared with the artist (README.md in assets/tree). */
 export const ART_METRICS = {
   /** In segment, tip and root images, the wood is this fraction of the image height. */
@@ -70,6 +86,7 @@ export const ART_COUNTS = {
   trunkStages: TREE_ART.trunkStages.length,
   clusterVariants: TREE_ART.clusters.length,
   grassVariants: TREE_ART.grass.length,
+  figVariants: TREE_ART.figs.length,
 };
 
 export interface TreeImages {
@@ -79,7 +96,7 @@ export interface TreeImages {
   leaves: (SkImage | null)[];
   clusters: (SkImage | null)[];
   grass: (SkImage | null)[];
-  fig: SkImage | null;
+  figs: (SkImage | null)[];
   ground: SkImage | null;
   paper: SkImage | null;
 }
@@ -93,7 +110,7 @@ export function useTreeImages(): TreeImages {
     leaves: TREE_ART.leaves.map((src) => useImage(src)),
     clusters: TREE_ART.clusters.map((src) => useImage(src)),
     grass: TREE_ART.grass.map((src) => useImage(src)),
-    fig: useImage(TREE_ART.fig),
+    figs: TREE_ART.figs.map((src) => useImage(src)),
     ground: useImage(TREE_ART.ground),
     paper: useImage(TREE_ART.paper),
   };

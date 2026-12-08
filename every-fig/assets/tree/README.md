@@ -1,24 +1,62 @@
 # Tree art
 
-Every image here is a **placeholder** drawn by `scripts/make-placeholder-art.js`.
-`placeholders.json` lists each placeholder with its hash. Replace a file with the
-real hand-drawn art under the **same name** and the app uses it. The script never
-overwrites a file whose hash no longer matches, so real art is safe.
+The tree is drawn from the pieces below. Until real art is added, each one is a **placeholder**
+drawn by `scripts/make-placeholder-art.js` (the `*.png` files in this folder; `placeholders.json`
+lists them).
 
-Style: storybook illustration, ink line with soft watercolor wash, transparent
-background (except the paper). Export as PNG at the sizes below or any multiple.
+## Adding the real art
 
-| File | Size | Anchor / convention |
-|---|---|---|
-| `trunk_stage_1..5.png` | 384 x 1024 | The whole trunk, roots at the bottom edge, top edge cut flat. Stretched to the trunk's height (so prefer vertical bark detail). Keep the trunk centered: **72%** of the image width just above the roots, **36%** at the top; roots may flare to the edges. Stage 1 is a young tree; stage 5 is mature (30+ branches). The wood must be **opaque** so branches tuck behind it cleanly. |
-| `branch_segment_1..6.png` | 512 x 96 | A straight piece of branch (the app bends it along the branch's curve; roots use these too) running from the left edge (joins the trunk or previous piece) to the right edge (joins the next piece). The wood is the middle **60%** of the height, centered. Both ends should be cut flat and the wood **opaque** so pieces join cleanly; they overlap 6%. Mirrored vertically on left-side branches. |
-| `branch_tip.png` | 192 x 96 | The growing end of a branch, same thickness as a segment at the left edge, tapering to a point on the right. Bent into a spiral for curling tips, so keep it simple and even. |
-| `leaf_1..3.png` | 128 x 128 | Stem at the **left middle**, leaf pointing right. |
-| `foliage_cluster_1..3.png` | 256 x 256 | A loose cluster of 7-10 hand-inked leaves in light, faded greens, with crisp watercolor edges (no airbrush blur) and gaps between leaves. Drawn behind the branches as background foliage; the branches stay in front. |
-| `ground.png` | 768 x 240 | A hand-sketched patch: a light watercolor wash that fades into the paper with **no hard edge**, maybe a few faint ground lines. No grass (that's `grass_*.png`) and no outline. It is stretched as the tree grows, so keep it soft. The trunk stands at the horizon, 32% down from the top; the app draws roots flaring over it. |
-| `grass_1..3.png` | 128 x 128 | One ink tuft of grass (a few blades) standing on the bottom center (64, 124). Drawn many times along the ground at a fixed size. |
-| `fig.png` | 128 x 128 | Stem at the **top center**, fig hanging down. |
-| `paper_texture.png` | 512 x 512 | Seamless tile of white storybook paper. |
+1. Draw each piece in ink and soft watercolor **on plain white paper** (scan or export it on white;
+   no transparency needed). Put the files in `raw/` with the names below (`.png`, `.jpg`, `.webp`
+   or `.tif`; `leaf-1` and `leaf_1` both work).
+2. From `every-fig/`, run:
+   ```bash
+   node scripts/process-tree-art.js
+   ```
+   It turns the white transparent (soft edges, no white halo), trims the empty space, fits each
+   piece to its frame, and writes it to `art/` at 2x and 3x (`name@2x.png`, `name@3x.png`, plus
+   `name.png`, a copy of 2x, which the web build loads). It also rewrites
+   `src/tree/art.generated.ts`, which tells the app which real pieces exist.
+3. Start the app (or `npx expo export -p web`): the tree uses the real pieces. Anything without a
+   real version keeps its placeholder. Leaves and figs are all-or-nothing: once there is one real
+   leaf, only real leaves are used.
 
-To add more segment or leaf variations, add the files and list them in
-`src/tree/art.ts`. Nothing else changes.
+`art/` is rebuilt from `raw/` on every run, so remove a file from `raw/` and run the script again
+to take it out. Commit `raw/`, `art/` and `src/tree/art.generated.ts` together.
+
+The script warns about files it does not recognise and about drawings too small to stay crisp
+at 3x. Draw every piece at least at its 3x size; larger is better (it is scaled down).
+
+## The pieces
+
+Sizes are the frame each piece ends up in: 1x (the app's drawing units), then the 2x and 3x
+files the script writes. "Faces" is the direction to draw it in: the app turns and bends pieces
+itself, so draw them exactly this way round.
+
+| File in `raw/` | Frame 1x / 2x / 3x (px) | Faces | Notes |
+|---|---|---|---|
+| `leaf-1.png` … `leaf-5.png` | 128x128 / 256x256 / 384x384 | **Pointing right** (0°), lying horizontal, stem on the left | 1 to 5 versions. The stem's end goes at the left middle of the frame, so keep the leaf level, not tilted. Each leaf's version comes from its path's stored seed, so a tree always looks the same. |
+| `fig-1.png` … `fig-5.png` | 128x128 / 256x256 / 384x384 | **Hanging straight down**, stem at the top | 1 to 5 versions. The stem's tip goes at the top centre. |
+| `grass-1.png` … `grass-3.png` | 128x128 / 256x256 / 384x384 | **Upright**, standing on its base | One tuft of a few blades. Stands on the bottom centre. Ink only, or with a faint wash. |
+| `cluster-1.png` … `cluster-3.png` | 256x256 / 512x512 / 768x768 | Any way (turned at random) | A loose cluster of 7-10 leaves in light, faded greens, gaps between them. Drawn behind the branches. |
+| `trunk-1.png` … `trunk-5.png` | 384x1024 / 768x2048 / 1152x3072 | **Upright**: roots at the bottom, top cut flat | Stage 1 young, stage 5 mature (30+ branches). Draw it to fill a 3:8 frame: roots at the bottom edge (they may flare to the sides), the trunk **72%** of the width just above the roots and **36%** at the top. Stretched to the trunk's height, so prefer vertical bark detail. |
+| `branch-1.png` … `branch-6.png` | 512x96 / 1024x192 / 1536x288 | **Horizontal, running left to right** | A straight piece of branch, both ends cut flat and solid (pieces join end to end). Draw it about **9 times as long as it is thick**; it is stretched to fill the middle 60% of the frame. Give it an ink outline along both long edges. Flipped top-to-bottom on left-side branches, so keep the shading even. |
+| `branch-tip.png` | 192x96 / 384x192 / 576x288 | **Pointing right**: thick end on the left | The growing end: as thick as a branch piece on the left, tapering to a point on the right (about 3.3:1). Bent into curls, so keep it simple. |
+| `ground.png` | 768x240 / 1536x480 / 2304x720 | Horizontal | A soft watercolor wash that fades out with **no hard edge**, maybe a few faint ground lines; no grass, no outline. The trunk stands on the horizon, 32% down from the top. Stretched wider as the tree grows. |
+| `paper.png` | 512x512 / 1024x1024 / 1536x1536 | Any | A seamless tile of white storybook paper. Stays opaque. |
+
+**Wood** (trunk, branch pieces, tip) is made solid inside its ink outline, so branches can tuck
+behind each other. Outline the long edges; a pale highlight inside the outline stays (opaque).
+A soft wash outside the outline stays soft.
+
+**Ground**: the script keeps the whole image (no trimming) but removes its white like the other
+pieces. An opaque ground would show as a white box on the tiled paper.
+
+There is no separate bark texture (`bark.png`): wood is drawn from the whole pieces above, with
+their outlines, bent along each branch.
+
+## Conventions the app relies on
+
+These live in `ART_METRICS` in `src/tree/art.ts` and in `scripts/process-tree-art.js`: wood band
+60% of the branch/tip height, trunk 72%/36%, leaf stem at (0, 64), fig stem at (64, 4), grass base
+at (64, 124), ground horizon at 32%. If they change, change both.

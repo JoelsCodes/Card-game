@@ -497,3 +497,50 @@ test('a mature tree spreads wide like an oak, with a thick trunk that keeps thic
   assert.ok(big.grass.length > small.grass.length, 'more grass, not bigger grass');
   for (const r of big.trunk.roots) assert.ok(r.points[0].t <= GROWTH.trunk.rootMaxThickness && arc(r.points) <= GROWTH.trunk.rootLengthMax + 1);
 });
+
+// ---- Leaf and fig drawings (versions) -----------------------------------------------------------
+
+const noVariants = (l: TreeLayout) => JSON.stringify(l, (k, v) => (k === 'variant' ? undefined : v));
+
+test('adding leaf or fig drawings never moves anything: only which drawing each uses', () => {
+  const db = grown(40);
+  const data = { limbs: db.limbs, branches: db.branches, segments: db.entries };
+  const three = layoutTree(data, ART);
+  const five = layoutTree(data, { ...ART, leafVariants: 5, figVariants: 5 });
+  assert.equal(noVariants(three), noVariants(five));
+  const used = new Set(five.leaves.map((s) => s.variant));
+  assert.deepEqual([...used].sort(), [1, 2, 3, 4, 5], 'all five leaf drawings are used');
+  const figs = new Set(five.branches.flatMap((b) => b.figs.map((f) => f.variant)));
+  assert.ok(figs.size > 1 && [...figs].every((v) => v >= 1 && v <= 5), 'figs use several of the five drawings');
+});
+
+test("each leaf's drawing comes from its path's stored seed", () => {
+  const db = grown(20);
+  const data = { limbs: db.limbs, branches: db.branches, segments: db.entries };
+  const a = layoutTree(data, { ...ART, leafVariants: 5 });
+  assert.deepEqual(
+    a.leaves.map((s) => s.variant),
+    layoutTree(data, { ...ART, leafVariants: 5 }).leaves.map((s) => s.variant),
+    'same tree, same drawings',
+  );
+  const reseeded = { ...data, branches: data.branches.map((b) => ({ ...b, layoutSeed: b.layoutSeed + 1 })) };
+  const b = layoutTree(reseeded, { ...ART, leafVariants: 5 });
+  const differ = a.leaves.filter((s, i) => s.variant !== b.leaves[i]?.variant).length;
+  assert.ok(differ > a.leaves.length / 2, 'another seed picks other drawings');
+});
+
+test('time lapse: leaves keep their drawings as the path grows', () => {
+  const art = { ...ART, leafVariants: 5 };
+  const segs = Array.from({ length: 14 }, (_, k) => seg(0, k));
+  const then = layoutTree({ limbs: [], branches: [branch(0)], segments: segs.slice(0, 8) }, art);
+  const now = layoutTree({ limbs: [], branches: [branch(0)], segments: segs }, art);
+  // Leaves are listed entry by entry, then the tip's. The first entries' leaves are the same
+  // leaves (same angle; they sit a little wider as the wood thickens), with the same drawings.
+  const rel = (l: TreeLayout) => l.leaves.map((s) => `${s.angle.toFixed(6)},${s.variant}`);
+  const a = rel(then);
+  const b = rel(now);
+  let same = 0;
+  while (same < a.length && a[same] === b[same]) same++;
+  const tipLeaves = GROWTH.foliage.tipClumps * GROWTH.foliage.leavesPerClump[1];
+  assert.ok(same >= a.length - tipLeaves && same > 10, `${same} of ${a.length} leaves unchanged`);
+});

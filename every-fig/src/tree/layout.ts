@@ -25,7 +25,7 @@
 import { GROWTH, type GrowthConfig } from '../config/growth';
 import type { Branch, EntrySegment, Limb } from '../types';
 import { isMainLimb } from './placement';
-import { hashString, rng } from './random';
+import { hashString, pickVersion, rng } from './random';
 
 /** One point along a curved piece of wood. */
 export interface SpinePoint {
@@ -134,6 +134,8 @@ export interface ArtCounts {
   trunkStages: number;
   clusterVariants: number;
   grassVariants: number;
+  /** Fig drawings (1 if left out). */
+  figVariants?: number;
 }
 
 const DEG = Math.PI / 180;
@@ -609,7 +611,9 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
    * A clump of leaves at a point on the wood: a few leaves whose stems sit at the wood's edges and
    * fan outward, away from the wood, so the branch itself stays visible through the clump.
    */
-  const clump = (p: SpinePoint, r: () => number, scale: number) => {
+  // Which leaf drawing each leaf uses comes from the path's stored seed and the leaf's place on
+  // the path (`key`), so a tree always looks the same and a time lapse replays it exactly.
+  const clump = (p: SpinePoint, r: () => number, scale: number, seed: number, key: number) => {
     const n = F.leavesPerClump[0] + Math.floor(r() * (F.leavesPerClump[1] - F.leavesPerClump[0] + 1));
     for (let j = 0; j < n; j++) {
       const sideOf = j % 2 ? -1 : 1;
@@ -619,8 +623,9 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
         y: p.y + Math.sin(p.h) * along + Math.cos(p.h) * sideOf * p.t * 0.45,
         angle: p.h + sideOf * (0.55 + r() * 0.85),
         size: lerp(F.leafSizeMin, F.leafSizeMax, r()) * scale,
-        variant: 1 + Math.floor(r() * art.leafVariants),
+        variant: pickVersion(art.leafVariants, seed, key, j),
       });
+      r(); // the draw that used to pick the drawing: kept so every later draw (and the layout) is unchanged
     }
   };
 
@@ -683,7 +688,7 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
       const leafy = clamp((dist - 60) / F.leafyAfter, 0.08, 1);
       const lr = rng(hashString(e.id));
       const clumps = Math.floor(F.clumpsPerSegment * leafy + lr());
-      for (let j = 0; j < clumps; j++) clump(pts[1 + Math.floor(lr() * N)], lr, 0.8 + 0.2 * leafy);
+      for (let j = 0; j < clumps; j++) clump(pts[1 + Math.floor(lr() * N)], lr, 0.8 + 0.2 * leafy, br.layoutSeed, k * 64 + j);
       if (leafy > 0.35 && lr() < F.clusterChance) {
         const p = pts[Math.floor(N / 2)];
         clusters.push({
@@ -730,7 +735,8 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
       }
       tip = { kind: 'tip', variant: 1, depth, points: pts, flip: side < 0, branchId: br.id, entryId: '' };
       // Clumps of leaves around the tip.
-      for (let j = 0; j < F.tipClumps; j++) clump(pts[Math.min(pts.length - 1, Math.floor((pts.length * (j + 1)) / F.tipClumps))], tr, 1);
+      for (let j = 0; j < F.tipClumps; j++)
+        clump(pts[Math.min(pts.length - 1, Math.floor((pts.length * (j + 1)) / F.tipClumps))], tr, 1, br.layoutSeed, 0x7fff0000 + j);
     }
 
     // Figs hang from the outer part of the path.
@@ -742,7 +748,13 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
       for (let j = 0; j < nFigs; j++) {
         const seg = pool[pool.length - 1 - Math.floor((j * pool.length) / nFigs)] ?? segments[segments.length - 1];
         const p = seg.points[2 + Math.floor(fr() * (seg.points.length - 3))];
-        figs.push({ x: p.x, y: p.y + p.t * 0.4, angle: (fr() - 0.5) * 0.35, size: 22 + fr() * 6, variant: 1 });
+        figs.push({
+          x: p.x,
+          y: p.y + p.t * 0.4,
+          angle: (fr() - 0.5) * 0.35,
+          size: 22 + fr() * 6,
+          variant: pickVersion(art.figVariants ?? 1, br.layoutSeed, 0x6f160000 + j),
+        });
       }
     }
 

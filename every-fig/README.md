@@ -82,11 +82,12 @@ src/
     localStore.ts           on-device implementation (no keys configured)
     TreeProvider.tsx        React context: useTree()
   components/               paper page, ink buttons/inputs, seed-planting animation
-assets/tree/                tree art (placeholders now; see its README)
+assets/tree/                tree art: placeholders, raw/ (your art, on white), art/ (processed); see its README
 supabase/migrations/        schema, RLS, storage, feed view, onboarding RPC
 supabase/tests/             Postgres-level RLS checks (run.sh)
 tests/e2e/web.js            headless walk-through on the web build
 scripts/make-placeholder-art.js
+scripts/process-tree-art.js   raw/ art -> transparent, trimmed, 2x/3x in art/ + src/tree/art.generated.ts
 ```
 
 ## Data model
@@ -189,6 +190,23 @@ All numbers are in `src/config/growth.ts`.
   `figs.minDaysSpan` can require the entries to span some days.
 - Drag to follow branches past the screen edge, pinch to zoom, tap a branch (or its label or figs)
   to open its entries.
+
+## Tree art
+
+The tree's images are placeholders until the real ink and watercolor art is added:
+
+1. Draw each piece on plain white and save it in `assets/tree/raw/` under the names in
+   `assets/tree/README.md` (`leaf-1.png` … `leaf-5.png`, `fig-1.png` … `fig-5.png`,
+   `grass-1.png`, `trunk-1.png`, `branch-1.png`, `branch-tip.png`, `ground.png`, `paper.png`, …).
+   That README gives each piece's size and which way it should face.
+2. Run `node scripts/process-tree-art.js`. It removes the white with soft edges (no halo), trims,
+   fits each piece to its frame and writes 2x and 3x versions to `assets/tree/art/`, then updates
+   `src/tree/art.generated.ts`.
+3. Run the app. Pieces without real art keep their placeholder.
+
+Up to 5 leaf and 5 fig drawings are used. Which one each leaf or fig gets comes from its path's
+stored seed and its place on the path (`pickVersion` in `src/tree/random.ts`), so a tree always
+looks the same and the time lapse replays exactly; adding drawings never moves anything.
 
 ## Tests
 

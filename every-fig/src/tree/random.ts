@@ -22,6 +22,22 @@ export function rng(seed: number): () => number {
   };
 }
 
+/**
+ * A stable 1-based version number in 1..count, from integers (e.g. a path's stored seed and a
+ * leaf's place on it). Draws nothing from any rng, so it never shifts a layout.
+ */
+export function pickVersion(count: number, ...parts: number[]): number {
+  let h = 0x811c9dc5;
+  for (const p of parts) {
+    h ^= p >>> 0;
+    h = Math.imul(h, 0x01000193);
+    h ^= h >>> 13;
+  }
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  h ^= h >>> 16;
+  return 1 + ((h >>> 0) % Math.max(1, count));
+}
+
 /** Random values for a fresh segment (used when the server does not pick them). */
 export function newSegmentLook(variants: number, rand: () => number = Math.random) {
   return {
