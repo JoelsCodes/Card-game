@@ -204,6 +204,9 @@ The tree's images are placeholders until the real ink and watercolor art is adde
    `src/tree/art.generated.ts`.
 3. Run the app. Pieces without real art keep their placeholder.
 
+To paint them with the OpenAI image API instead, put `OPENAI_API_KEY=...` in `every-fig/.env`
+(git-ignored) and run `node scripts/generate-tree-art.js` before step 2; see `assets/tree/README.md`.
+
 Up to 5 leaf and 5 fig drawings are used. Which one each leaf or fig gets comes from its path's
 stored seed and its place on the path (`pickVersion` in `src/tree/random.ts`), so a tree always
 looks the same and the time lapse replays exactly; adding drawings never moves anything.

@@ -27,6 +27,25 @@ to take it out. Commit `raw/`, `art/` and `src/tree/art.generated.ts` together.
 The script warns about files it does not recognise and about drawings too small to stay crisp
 at 3x. Draw every piece at least at its 3x size; larger is better (it is scaled down).
 
+### Generating it with the OpenAI image API instead
+
+`scripts/generate-tree-art.js` paints the pieces with `gpt-image-1` (storybook style: loose ink
+outline, visible brush strokes, soft watercolor bleeding past the lines) and saves them to `raw/`:
+5 leaves, 5 figs, 1 grass, bark, ground and paper. Leaves, figs, grass and bark are asked for on a
+transparent background; ground and paper are full textures.
+
+```bash
+echo 'OPENAI_API_KEY=sk-...' >> .env       # .env is git-ignored; the key is never printed
+node scripts/generate-tree-art.js          # makes every piece not yet in raw/
+node scripts/generate-tree-art.js fig-3    # redo one piece you didn't like
+node scripts/process-tree-art.js           # then clean up and wire in as above
+```
+
+It skips pieces already in `raw/` unless you name them or pass `--force`, since each image costs
+money (about $0.17–0.25). Look at the leaves and figs before committing; delete any that look
+off from `raw/` and run `process-tree-art.js` again. `bark.png` is made because it was asked
+for, but the app does not use it (see below). Behind an HTTPS proxy, add `NODE_USE_ENV_PROXY=1`.
+
 ## The pieces
 
 Sizes are the frame each piece ends up in: 1x (the app's drawing units), then the 2x and 3x
