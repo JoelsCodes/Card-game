@@ -10,10 +10,12 @@ import { ART_COUNTS } from '../tree/art';
 import { planPlacement } from '../tree/placement';
 import { newSegmentLook } from '../tree/random';
 import type {
+  Account,
   BlockedUser,
   Branch,
   BranchOrigin,
   Entry,
+  EntryEdit,
   FeedPost,
   ForkFrom,
   Limb,
@@ -23,6 +25,7 @@ import type {
   PostKind,
   Profile,
   ReportReason,
+  ReviewItem,
   TreeData,
 } from '../types';
 import { snapshotOf } from './posts';
@@ -44,6 +47,8 @@ interface LocalDb {
   reports?: { postId: string; reason: ReportReason; note: string | null }[];
   blocks?: BlockedUser[];
 }
+
+const LOCAL_ONLY = "Saving your tree under an email needs the online version. In local mode it stays on this device.";
 
 export class LocalStore implements TreeStore {
   readonly mode = 'local' as const;
@@ -207,6 +212,104 @@ export class LocalStore implements TreeStore {
   async listEntries(branchId: string): Promise<Entry[]> {
     const db = await this.read();
     return db.entries.filter((e) => e.branchId === branchId);
+  }
+
+  async updateEntry(entryId: string, edit: EntryEdit): Promise<void> {
+    const db = await this.read();
+    const e = db.entries.find((x) => x.id === entryId);
+    if (!e) throw new Error('That entry no longer exists.');
+    if (!cleanName(edit.name)) throw new Error('Every entry needs a name.');
+    e.name = cleanName(edit.name);
+    e.body = edit.body?.trim() || null;
+    await this.write();
+  }
+
+  async deleteEntry(entryId: string): Promise<void> {
+    const db = await this.read();
+    const e = db.entries.find((x) => x.id === entryId);
+    if (!e) return;
+    const others = db.entries
+      .filter((x) => x.branchId === e.branchId && x.id !== e.id)
+      .sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+    if (!others.length) throw new Error('A path keeps at least one entry. Delete the path instead.');
+    // Sub-paths that forked here move to the entry before it (or the next one).
+    const before = others.filter((x) => x.createdAt <= e.createdAt).pop();
+    const moveTo = before ?? others[0];
+    for (const b of db.branches) if (b.forkEntryId === e.id) b.forkEntryId = moveTo.id;
+    for (const p of db.posts ?? []) if (p.photoEntryId === e.id) p.photoEntryId = null;
+    db.entries = db.entries.filter((x) => x.id !== e.id);
+    await this.write();
+  }
+
+  async renameBranch(branchId: string, title: string): Promise<void> {
+    const db = await this.read();
+    const b = db.branches.find((x) => x.id === branchId);
+    if (!b) throw new Error('That path no longer exists.');
+    if (!cleanName(title)) throw new Error('A path needs a name.');
+    b.title = cleanName(title);
+    await this.write();
+  }
+
+  async deleteBranch(branchId: string): Promise<void> {
+    const db = await this.read();
+    const gone = new Set<string>([branchId]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const b of db.branches)
+        if (b.parentBranchId && gone.has(b.parentBranchId) && !gone.has(b.id)) {
+          gone.add(b.id);
+          grew = true;
+        }
+    }
+    const goneEntries = new Set(db.entries.filter((e) => gone.has(e.branchId)).map((e) => e.id));
+    db.branches = db.branches.filter((b) => !gone.has(b.id));
+    db.entries = db.entries.filter((e) => !goneEntries.has(e.id));
+    db.posts = (db.posts ?? []).filter((p) => !(p.branchId && gone.has(p.branchId)));
+    for (const p of db.posts) if (p.photoEntryId && goneEntries.has(p.photoEntryId)) p.photoEntryId = null;
+    this.markShared(db);
+    await this.write();
+  }
+
+  async account(): Promise<Account> {
+    const db = await this.read();
+    return { email: null, pendingEmail: null, isModerator: false, canShare: !!db.profile?.termsAcceptedAt };
+  }
+
+  async acceptTerms(version: string): Promise<void> {
+    const db = await this.read();
+    if (db.profile) {
+      db.profile.termsAcceptedAt = this.now();
+      db.profile.termsVersion = version;
+    }
+    await this.write();
+  }
+
+  async startLinkEmail(_email: string): Promise<void> {
+    throw new Error(LOCAL_ONLY);
+  }
+
+  async finishLinkEmail(_email: string, _code: string): Promise<void> {
+    throw new Error(LOCAL_ONLY);
+  }
+
+  async startSignIn(_email: string): Promise<void> {
+    throw new Error(LOCAL_ONLY);
+  }
+
+  async finishSignIn(_email: string, _code: string): Promise<void> {
+    throw new Error(LOCAL_ONLY);
+  }
+
+  async deleteAccount(): Promise<void> {
+    await this.signOut();
+  }
+
+  async reviewQueue(): Promise<ReviewItem[]> {
+    return [];
+  }
+
+  async review(): Promise<void> {
+    throw new Error('Review needs the online version.');
   }
 
   async photoChoices(kind: PostKind, branchId: string | null): Promise<PhotoChoice[]> {

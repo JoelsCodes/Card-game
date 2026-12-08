@@ -5,9 +5,11 @@ import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { Body, InkButton, InkInput, Page, Title } from '../../components/ui';
 import { cleanName } from '../../data/store';
 import { useDraft } from '../../onboarding/draft';
+import { useTree } from '../../data/TreeProvider';
 
 export default function NameStep() {
   const { name, setName } = useDraft();
+  const { mode } = useTree();
   const ok = cleanName(name).length > 0;
   const next = () => ok && router.push('/onboarding/plant');
 
@@ -31,6 +33,9 @@ export default function NameStep() {
           onSubmitEditing={next}
         />
         <InkButton testID="name-next" label="Plant my seed" disabled={!ok} onPress={next} style={styles.button} />
+        {mode === 'supabase' && (
+          <InkButton testID="have-tree" variant="quiet" label="I already have a tree" onPress={() => router.push('/signin')} />
+        )}
       </KeyboardAvoidingView>
     </Page>
   );

@@ -58,7 +58,17 @@ export default function BranchScreen() {
           <Text style={[styles.shareText, shared && styles.shareTextOn]}>{shared ? 'Branch shared' : 'Share branch'}</Text>
         </Pressable>
       </View>
-      <Text style={styles.title}>{branch.title}</Text>
+      <View style={styles.titleRow}>
+        <Text style={styles.title}>{branch.title}</Text>
+        <Pressable
+          testID="edit-branch"
+          accessibilityLabel="Rename or delete this path"
+          onPress={() => router.push({ pathname: '/edit', params: { branch: branch.id } })}
+          hitSlop={10}
+        >
+          <Text style={styles.edit}>Edit</Text>
+        </Pressable>
+      </View>
       <Text style={styles.meta}>
         {branch.entryCount} {branch.entryCount === 1 ? 'entry' : 'entries'}
         {figs > 0 ? ` · bearing ${figs} ${figs === 1 ? 'fig' : 'figs'}` : ''}
@@ -77,7 +87,13 @@ export default function BranchScreen() {
           data={newestFirst}
           keyExtractor={(e) => e.id}
           contentContainerStyle={styles.list}
-          renderItem={({ item }) => <EntryCard entry={item} onBranchOff={() => forkHere(item.id)} />}
+          renderItem={({ item }) => (
+            <EntryCard
+              entry={item}
+              onBranchOff={() => forkHere(item.id)}
+              onEdit={() => router.push({ pathname: '/edit', params: { branch: branch.id, entry: item.id } })}
+            />
+          )}
         />
       )}
 
@@ -97,7 +113,7 @@ export default function BranchScreen() {
   );
 }
 
-function EntryCard({ entry, onBranchOff }: { entry: Entry; onBranchOff: () => void }) {
+function EntryCard({ entry, onBranchOff, onEdit }: { entry: Entry; onBranchOff: () => void; onEdit: () => void }) {
   const date = new Date(entry.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   return (
     <View style={styles.card}>
@@ -111,9 +127,14 @@ function EntryCard({ entry, onBranchOff }: { entry: Entry; onBranchOff: () => vo
           {entry.body}
         </Text>
       ) : null}
-      <Pressable testID={`branch-off-${entry.id}`} onPress={onBranchOff} hitSlop={8}>
-        <Text style={styles.branchOff}>Start a sub-path here ↗</Text>
-      </Pressable>
+      <View style={styles.cardActions}>
+        <Pressable testID={`branch-off-${entry.id}`} onPress={onBranchOff} hitSlop={8}>
+          <Text style={styles.branchOff}>Start a sub-path here ↗</Text>
+        </Pressable>
+        <Pressable testID={`edit-${entry.id}`} onPress={onEdit} hitSlop={8}>
+          <Text style={styles.branchOff}>Edit</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -122,7 +143,10 @@ const styles = StyleSheet.create({
   center: { justifyContent: 'center', alignItems: 'center' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 8 },
   back: { fontFamily: fonts.italic, fontSize: 18, color: colors.inkSoft },
-  title: { fontFamily: fonts.title, fontSize: 30, color: colors.ink, paddingHorizontal: 20, marginTop: 14 },
+  titleRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingRight: 20 },
+  title: { fontFamily: fonts.title, fontSize: 30, color: colors.ink, paddingHorizontal: 20, marginTop: 14, flexShrink: 1 },
+  edit: { fontFamily: fonts.italic, fontSize: 16, color: colors.inkSoft, textDecorationLine: 'underline' },
+  cardActions: { flexDirection: 'row', gap: 18 },
   meta: { fontFamily: fonts.italic, fontSize: 16, color: colors.inkSoft, paddingHorizontal: 20, marginTop: 2 },
   share: { borderWidth: 1.2, borderColor: colors.inkSoft, borderRadius: 16, paddingVertical: 5, paddingHorizontal: 14 },
   shareOn: { backgroundColor: colors.leafDeep, borderColor: colors.leafDeep },

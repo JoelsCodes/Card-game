@@ -216,6 +216,8 @@ function check(cond, msg) {
   check(previewText.includes('Lesson 5') && previewText.includes('Learning shorthand'), 'the post shows the branch name and entry titles');
   check(!previewText.includes('Gregg') && !previewText.includes('Private caption'), 'journal text and notes are never in the post');
   await shot('12-share-branch');
+  check(await tid('share-submit').isDisabled(), 'sharing waits until the terms are accepted');
+  await tid('agree-terms').click();
   await tid('share-submit').click();
   await tid('share-status').getByText('Shared', { exact: true }).waitFor({ timeout: 10000 });
   const afterShare = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
@@ -281,6 +283,67 @@ function check(cond, msg) {
   const stopped = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
   check(stopped.posts.length === 1 && stopped.posts[0].kind === 'branch', 'stop sharing removes the post');
 
+  // ---- Editing: rename, edit, delete entries and paths ----
+  await page.goto(`${base}/branch/${shorthand.id}`);
+  await page.getByText('Lesson 5').waitFor({ timeout: 15000 });
+  const edDb = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
+  const byName = (n) => edDb.entries.find((e) => e.name === n);
+  await tid(`edit-${byName('Lesson 5').id}`).click();
+  await tid('edit-name').waitFor();
+  await tid('edit-name').fill('Lesson five');
+  await tid('edit-body').fill('Finally fast enough for lectures.');
+  await shot('16-edit-entry');
+  await tid('edit-save').click();
+  await page.getByText('Lesson five').waitFor({ timeout: 10000 });
+  check(await page.getByText('Finally fast enough for lectures.').isVisible(), 'an entry can be renamed and its text edited');
+  // Delete the entry the Court reporting sub-path forks from: the sub-path moves to the entry before it.
+  await tid(`edit-${lesson2.id}`).click();
+  await tid('delete-entry').click();
+  check(await page.getByText(/sub-path that grows from it will grow from the entry before it/).isVisible(), 'deleting a fork point warns about the sub-path');
+  await tid('delete-entry-confirm').click();
+  await page.getByText('Lesson five').waitFor({ timeout: 10000 });
+  const afterDel = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
+  const courtNow = afterDel.branches.find((b) => b.title === 'Court reporting');
+  const lesson1 = afterDel.entries.find((e) => e.name === 'Lesson 1');
+  check(!afterDel.entries.some((e) => e.id === lesson2.id), 'an entry can be deleted');
+  check(courtNow.forkEntryId === lesson1.id, 'its sub-path now grows from the entry before it');
+  // Rename the path.
+  await tid('edit-branch').click();
+  await tid('edit-name').fill('Shorthand');
+  await tid('edit-save').click();
+  await page.getByText('Shorthand', { exact: true }).waitFor({ timeout: 10000 });
+  check(true, 'a path can be renamed');
+  // The sub-path has one entry: it can't lose it; the path itself can be deleted.
+  await page.goto(`${base}/branch/${courtNow.id}`);
+  await page.getByText('Watched a deposition').waitFor({ timeout: 15000 });
+  const courtEntry = afterDel.entries.find((e) => e.branchId === courtNow.id);
+  await tid(`edit-${courtEntry.id}`).click();
+  check(
+    await page.getByText('This is the only entry on this path. To remove it, delete the path.').waitFor({ timeout: 10000 }).then(() => true, () => false),
+    'a path keeps at least one entry',
+  );
+  await page.goto(`${base}/edit?branch=${courtNow.id}`);
+  await tid('delete-branch').waitFor({ timeout: 15000 });
+  await tid('delete-branch').click();
+  await shot('17-delete-path');
+  await tid('delete-branch-confirm').click();
+  await tid('add-button').waitFor({ timeout: 15000 });
+  const afterPath = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
+  check(!afterPath.branches.some((b) => b.id === courtNow.id) && !afterPath.entries.some((e) => e.branchId === courtNow.id), 'a path can be deleted, with its entries');
+
+  // ---- Account, terms and privacy ----
+  await tid('open-account').click();
+  await tid('account-status').waitFor({ timeout: 10000 });
+  check(/Local mode/.test(await tid('account-status').textContent()), 'the account screen says where the tree is kept');
+  await shot('18-account');
+  await tid('open-terms').click();
+  await page.getByText('Community rules', { exact: true }).waitFor({ timeout: 10000 });
+  check(await page.getByText(/We review reports within 24 hours/).isVisible(), 'the terms set out the community rules');
+  await shot('19-terms');
+  await page.goto(`${base}/legal/privacy`);
+  await page.getByText('Services that handle it for us').waitFor({ timeout: 15000 });
+  check(await page.getByText(/OpenAI checks what you share/).isVisible(), 'the privacy policy names the moderation service');
+
   // A big, long-lived tree grown through the real placement planner: 33 paths, ~260 entries, to check the mature trunk and panning.
   const words = ['Cooking', 'Running', 'Spanish', 'Choir', 'Night school', 'Gardening', 'Baking bread', 'Chess', 'Sailing', 'Watercolor', 'Volunteering', 'Climbing', 'Poetry readings', 'Cello', 'Sourdough', 'Birdwatching', 'Woodwork', 'Novel draft', 'Photography', 'Swimming', 'Calligraphy', 'Dance', 'Astronomy', 'Hiking', 'Knitting', 'Podcasting', 'Pottery', 'Spin class', 'Jazz', 'Tango', 'Origami', 'Glassblowing', 'Fencing'];
   const big = makeDb(33, { titles: words, seed: 7, name: 'Esther' });
@@ -342,6 +405,18 @@ function check(cond, msg) {
     }
   }
   check(opened, 'tapping a branch opens its entries');
+
+  // ---- Delete the account: everything goes, and the app starts over ----
+  await page.goto(`${base}/account`);
+  await tid('delete-account').waitFor({ timeout: 15000 });
+  await tid('delete-account').click();
+  check(await tid('delete-account-confirm').isDisabled(), 'deleting needs DELETE typed first');
+  await tid('delete-type').fill('delete');
+  await shot('20-delete-account');
+  await tid('delete-account-confirm').click();
+  await tid('name-input').waitFor({ timeout: 15000 });
+  const wiped = await page.evaluate(() => localStorage.getItem('everyfig:local:v1'));
+  check(!wiped, 'deleting the account removes the tree from the device and starts over');
 
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
   await browser.close();

@@ -1,5 +1,21 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import type { BlockedUser, Branch, Entry, FeedPost, ForkFrom, NewEntry, PhotoChoice, Post, PostKind, ReportReason, TreeData } from '../types';
+import type {
+  Account,
+  BlockedUser,
+  Branch,
+  Entry,
+  EntryEdit,
+  FeedPost,
+  ForkFrom,
+  NewEntry,
+  PhotoChoice,
+  Post,
+  PostKind,
+  ReportReason,
+  ReviewAction,
+  ReviewItem,
+  TreeData,
+} from '../types';
 import { LocalStore } from './localStore';
 import type { TreeStore } from './store';
 import { supabase } from './supabase';
@@ -21,6 +37,19 @@ interface TreeContextValue {
   createBranch(title: string, first: NewEntry, from?: ForkFrom | null): Promise<{ branch: Branch; entry: Entry }>;
   addEntry(branchId: string, entry: NewEntry): Promise<Entry>;
   listEntries(branchId: string): Promise<Entry[]>;
+  updateEntry(entryId: string, edit: EntryEdit): Promise<void>;
+  deleteEntry(entryId: string): Promise<void>;
+  renameBranch(branchId: string, title: string): Promise<void>;
+  deleteBranch(branchId: string): Promise<void>;
+  account(): Promise<Account>;
+  acceptTerms(version: string): Promise<void>;
+  startLinkEmail(email: string): Promise<void>;
+  finishLinkEmail(email: string, code: string): Promise<void>;
+  startSignIn(email: string): Promise<void>;
+  finishSignIn(email: string, code: string): Promise<void>;
+  deleteAccount(): Promise<void>;
+  reviewQueue(): Promise<ReviewItem[]>;
+  review(postId: string, action: ReviewAction, reason?: string | null): Promise<void>;
   photoChoices(kind: PostKind, branchId: string | null): Promise<PhotoChoice[]>;
   sharePost(kind: PostKind, branchId: string | null, photoEntryId: string | null): Promise<Post>;
   unsharePost(postId: string): Promise<void>;
@@ -83,6 +112,42 @@ export function TreeProvider({ children }: { children: React.ReactNode }) {
         return res;
       },
       listEntries: (branchId) => store.listEntries(branchId),
+      async updateEntry(entryId, edit) {
+        await store.updateEntry(entryId, edit);
+        await reload();
+      },
+      async deleteEntry(entryId) {
+        await store.deleteEntry(entryId);
+        await reload();
+      },
+      async renameBranch(branchId, title) {
+        await store.renameBranch(branchId, title);
+        await reload();
+      },
+      async deleteBranch(branchId) {
+        await store.deleteBranch(branchId);
+        await reload();
+      },
+      account: () => store.account(),
+      async acceptTerms(version) {
+        await store.acceptTerms(version);
+        await reload();
+      },
+      startLinkEmail: (email) => store.startLinkEmail(email),
+      finishLinkEmail: (email, code) => store.finishLinkEmail(email, code),
+      startSignIn: (email) => store.startSignIn(email),
+      async finishSignIn(email, code) {
+        await store.finishSignIn(email, code);
+        setTree(null);
+        await reload();
+      },
+      async deleteAccount() {
+        await store.deleteAccount();
+        setTree(null);
+        await reload();
+      },
+      reviewQueue: () => store.reviewQueue(),
+      review: (postId, action, reason) => store.review(postId, action, reason),
       photoChoices: (kind, branchId) => store.photoChoices(kind, branchId),
       async sharePost(kind, branchId, photoEntryId) {
         const post = await store.sharePost(kind, branchId, photoEntryId);

@@ -38,6 +38,18 @@ Without Supabase keys the app runs on an on-device **local store** (no accounts,
    backstop (Dashboard > Integrations > Cron, or `pg_cron` + `pg_net` calling the function URL
    with the service role key), so posts whose check failed or that changed when a branch grew
    get checked. Until it runs, posts stay pending and nobody else sees them.
+5. Email sign-in uses 6-digit codes (no links to open). In Authentication > Email Templates, put
+   `{{ .Token }}` in the **Magic Link** template (signing in on a new device) and the **Change
+   Email Address** template (saving an anonymous tree under an email). Set up custom SMTP
+   (Authentication > SMTP) before release: the built-in sender only allows a few emails an hour.
+6. Account deletion: `supabase functions deploy delete-account`. It removes the caller's photos
+   and auth user; everything else goes with it through on-delete-cascade.
+7. Moderators: add a row to `moderators` (dashboard SQL editor:
+   `insert into moderators (user_id) values ('<their user id>');`). They get "Review reported
+   posts" in Account. The terms promise reports are reviewed within 24 hours.
+8. Terms and privacy: set `EXPO_PUBLIC_OPERATOR_NAME` and `EXPO_PUBLIC_SUPPORT_EMAIL`, and have
+   `src/legal/index.ts` reviewed before release. The web build serves them at `/legal/terms` and
+   `/legal/privacy`, which can be the store listings' URLs.
 
 ## Project layout
 
@@ -50,6 +62,11 @@ src/
     tree.tsx                the tree, Share and Feed buttons, + button
     share.tsx               share your tree or a branch: pick its photo, preview, check status
     feed.tsx                shared trees and branches; report, block, blocked list
+    account.tsx             save the tree under an email, sign out, terms, delete account
+    signin.tsx              open a tree saved under an email (6-digit code)
+    legal/[doc].tsx         terms of use and privacy policy (text in src/legal)
+    review.tsx              moderators: reported posts; keep, remove, or ban the owner
+    edit.tsx                rename or delete a path; edit or delete an entry
     add.tsx                 add an entry (note / photo / journal) to a new or existing path
     branch/[id].tsx         a branch's entries, share this branch
   tree/
@@ -85,6 +102,18 @@ scripts/make-placeholder-art.js
 | `posts` | what you share: `kind` (tree / branch), `branch_id`, `photo_entry_id` (one photo, already on that branch), `content` (the last snapshot that passed moderation), `pending_content`, `check_status` (pending / approved / rejected), `hidden`, `report_count` |
 | `reports` | `post_id`, `reporter_id`, `reason`, `note` (one per person per post) |
 | `blocks` | `blocker_id` -> `blocked_id` |
+| `moderators`, `banned_users` | who reviews reports; who may no longer share (service role / moderators only) |
+
+- **Accounts** start anonymous. Saving under an email attaches it to the same account (code
+  confirmed), so the tree stays. Deleting an account (`delete-account` function) removes it all.
+- **Terms**: `profiles.terms_accepted_at` / `terms_version`. The database refuses posts until they
+  are accepted (`posts_gate`), and from banned users. The app asks again when `TERMS_VERSION` changes.
+- **Review** (`*_accounts_review_editing.sql`): `mod_queue()` lists posts with open reports or
+  hidden; `mod_resolve()` keeps (reports resolved, post shown again), removes, or bans (all the
+  owner's posts deleted, no more sharing). Moderators can open the photos of posts in review.
+- **Editing**: a path keeps at least one entry; deleting the entry a sub-path forks from moves
+  the sub-path to the entry before it. `delete_branch()` deletes a path with its sub-paths and
+  returns their photo paths for the app to remove from storage.
 
 - **Private, always.** Profiles, limbs, branches and entries are readable only by their owner.
   Others only ever see posts, through `feed_posts()`.
@@ -173,7 +202,6 @@ supabase/tests/run.sh                                 # schema + RLS on a throwa
 ## Not built yet
 
 - Follow buttons (the `follows` table is in place; the feed shows everyone for now).
-- A moderator screen for reported posts (use the Supabase dashboard: `posts.hidden`, `reports`).
-- Email sign-in / linking an email to the anonymous account.
-- Editing or deleting entries.
+- Exporting your data (the privacy policy offers it by email for now).
+- Changing the email a tree is saved under.
 - Payments and ads (intentionally left out).

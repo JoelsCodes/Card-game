@@ -26,6 +26,11 @@ export default function RootLayout() {
             <Stack.Screen name="branch/[id]" />
             <Stack.Screen name="share" />
             <Stack.Screen name="feed" />
+            <Stack.Screen name="account" />
+            <Stack.Screen name="signin" />
+            <Stack.Screen name="legal/[doc]" />
+            <Stack.Screen name="review" />
+            <Stack.Screen name="edit" options={{ presentation: 'modal' }} />
           </Stack>
         </TreeProvider>
       </SafeAreaProvider>

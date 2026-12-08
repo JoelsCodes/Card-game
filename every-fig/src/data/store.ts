@@ -1,4 +1,20 @@
-import type { BlockedUser, Branch, Entry, FeedPost, ForkFrom, NewEntry, PhotoChoice, Post, PostKind, ReportReason, TreeData } from '../types';
+import type {
+  Account,
+  BlockedUser,
+  Branch,
+  Entry,
+  EntryEdit,
+  FeedPost,
+  ForkFrom,
+  NewEntry,
+  PhotoChoice,
+  Post,
+  PostKind,
+  ReportReason,
+  ReviewAction,
+  ReviewItem,
+  TreeData,
+} from '../types';
 
 /** Everything the app reads or writes. Two implementations: Supabase and local (dev). */
 export interface TreeStore {
@@ -16,6 +32,27 @@ export interface TreeStore {
   /** Adding to an existing path makes it one segment longer. */
   addEntry(branchId: string, entry: NewEntry): Promise<Entry>;
   listEntries(branchId: string): Promise<Entry[]>;
+  // ---- Editing ----
+  updateEntry(entryId: string, edit: EntryEdit): Promise<void>;
+  /** A path keeps at least one entry; sub-paths forking at it move to the entry before it. */
+  deleteEntry(entryId: string): Promise<void>;
+  renameBranch(branchId: string, title: string): Promise<void>;
+  /** Deletes the path and every sub-path growing from it, with their photos. */
+  deleteBranch(branchId: string): Promise<void>;
+  // ---- Account ----
+  account(): Promise<Account>;
+  acceptTerms(version: string): Promise<void>;
+  /** Save this tree under an email: sends a 6-digit code to it. */
+  startLinkEmail(email: string): Promise<void>;
+  finishLinkEmail(email: string, code: string): Promise<void>;
+  /** Open the tree saved under an email on this device: sends a 6-digit code. */
+  startSignIn(email: string): Promise<void>;
+  finishSignIn(email: string, code: string): Promise<void>;
+  /** Deletes the account, its tree, photos and posts, for good. */
+  deleteAccount(): Promise<void>;
+  // ---- Review (moderators) ----
+  reviewQueue(): Promise<ReviewItem[]>;
+  review(postId: string, action: ReviewAction, reason?: string | null): Promise<void>;
   // ---- Sharing: posts of your tree or a branch, checked before they reach the feed ----
   /** Photos that can go with a post: those already on that branch's entries (any of yours for the tree). Newest first. */
   photoChoices(kind: PostKind, branchId: string | null): Promise<PhotoChoice[]>;

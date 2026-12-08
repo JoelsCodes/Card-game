@@ -30,7 +30,7 @@ export default function TreeScreen() {
       />
 
       <View pointerEvents="box-none" style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <View pointerEvents="none">
+        <View pointerEvents="none" style={{ flex: 1 }}>
           <Text style={styles.name}>{tree.profile.displayName}'s tree</Text>
           <Text style={styles.meta}>
             {tree.branches.length} {tree.branches.length === 1 ? 'branch' : 'branches'} · {entries}{' '}
@@ -39,6 +39,15 @@ export default function TreeScreen() {
           {entries <= 8 && <Text style={styles.hintText}>Drag to explore · tap a branch to open it</Text>}
         </View>
         <View style={styles.buttons}>
+          <Pressable
+            testID="open-account"
+            accessibilityRole="button"
+            accessibilityLabel="Your account"
+            onPress={() => router.push('/account')}
+            style={({ pressed }) => [styles.share, styles.me, pressed && { opacity: 0.7 }]}
+          >
+            <Text style={styles.shareText}>{tree.profile.displayName.trim().charAt(0).toUpperCase() || '?'}</Text>
+          </Pressable>
           <Pressable
             testID="share-tree"
             accessibilityRole="button"
@@ -97,7 +106,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
     backgroundColor: 'rgba(251,248,241,0.85)',
   },
-  buttons: { flexDirection: 'row-reverse', gap: 8 },
+  buttons: { flexDirection: 'row-reverse', gap: 8, flexShrink: 0, marginLeft: 8 },
+  me: { paddingHorizontal: 0, width: 34, alignItems: 'center' },
   shareOn: { backgroundColor: colors.leafDeep, borderColor: colors.leafDeep },
   shareText: { fontFamily: fonts.body, fontSize: 15, color: colors.inkSoft },
   shareTextOn: { color: colors.paper },

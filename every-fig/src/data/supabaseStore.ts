@@ -2,9 +2,11 @@ import { randomUUID } from 'expo-crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { planPlacement } from '../tree/placement';
 import type {
+  Account,
   BlockedUser,
   Branch,
   Entry,
+  EntryEdit,
   EntrySegment,
   FeedPost,
   ForkFrom,
@@ -15,6 +17,8 @@ import type {
   PostKind,
   Profile,
   ReportReason,
+  ReviewAction,
+  ReviewItem,
   TreeData,
 } from '../types';
 import { PHOTO_BUCKET } from './supabase';
@@ -27,7 +31,28 @@ const toProfile = (r: Row): Profile => ({
   displayName: r.display_name,
   treeVisibility: r.tree_visibility,
   onboardedAt: r.onboarded_at,
+  termsAcceptedAt: r.terms_accepted_at ?? null,
+  termsVersion: r.terms_version ?? null,
 });
+
+/** Turn Supabase auth errors into something a person can act on. */
+function authMessage(e: { message?: string; status?: number; code?: string }): Error {
+  const m = (e.message ?? '').toLowerCase();
+  if (m.includes('expired') || m.includes('invalid') || e.code === 'otp_expired')
+    return new Error('That code is wrong or has expired. Ask for a new one.');
+  if (m.includes('signups not allowed') || m.includes('user not found') || e.code === 'otp_disabled')
+    return new Error('No tree is saved under that email yet.');
+  if (m.includes('already') && m.includes('registered')) return new Error('That email already has a tree. Sign in with it instead.');
+  if (e.status === 429 || m.includes('rate limit')) return new Error('Too many tries. Wait a minute and try again.');
+  return new Error(e.message || 'Something went wrong. Try again.');
+}
+
+const cleanEmail = (email: string) => {
+  const e = email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new Error('That does not look like an email address.');
+  return e;
+};
+const cleanCode = (code: string) => code.replace(/\D/g, '');
 
 const toBranch = (r: Row): Branch => ({
   id: r.id,
@@ -252,6 +277,107 @@ export class SupabaseStore implements TreeStore {
       for (const x of entries) if (x.photoPath) x.photoUrl = byPath.get(x.photoPath) ?? null;
     }
     return entries;
+  }
+
+  async updateEntry(entryId: string, edit: EntryEdit): Promise<void> {
+    if (!cleanName(edit.name)) throw new Error('Every entry needs a name.');
+    const { error } = await this.db
+      .from('entries')
+      .update({ name: cleanName(edit.name), body: edit.body?.trim() || null })
+      .eq('id', entryId);
+    if (error) throw error;
+  }
+
+  async deleteEntry(entryId: string): Promise<void> {
+    const { data, error } = await this.db.from('entries').delete().eq('id', entryId).select('photo_path');
+    if (error) throw new Error(error.message.includes('at least one entry') ? 'A path keeps at least one entry. Delete the path instead.' : error.message);
+    const paths = (data ?? []).map((r) => r.photo_path).filter((p): p is string => !!p);
+    if (paths.length) await this.db.storage.from(PHOTO_BUCKET).remove(paths);
+  }
+
+  async renameBranch(branchId: string, title: string): Promise<void> {
+    if (!cleanName(title)) throw new Error('A path needs a name.');
+    const { error } = await this.db.from('branches').update({ title: cleanName(title) }).eq('id', branchId);
+    if (error) throw error;
+  }
+
+  async deleteBranch(branchId: string): Promise<void> {
+    const { data, error } = await this.db.rpc('delete_branch', { p_branch: branchId });
+    if (error) throw error;
+    const paths = (data ?? []) as string[];
+    // Photos are removed after the rows, so a failure here only leaves an orphaned file behind.
+    if (paths.length) await this.db.storage.from(PHOTO_BUCKET).remove(paths);
+  }
+
+  async account(): Promise<Account> {
+    const { data, error } = await this.db.auth.getUser();
+    if (error || !data.user) throw error ?? new Error('Not signed in.');
+    const u = data.user;
+    const [mod, share] = await Promise.all([this.db.rpc('is_moderator'), this.db.rpc('can_share')]);
+    return {
+      email: u.is_anonymous ? null : (u.email ?? null),
+      pendingEmail: u.new_email ?? null,
+      isModerator: mod.data === true,
+      canShare: share.data === true,
+    };
+  }
+
+  async acceptTerms(version: string): Promise<void> {
+    const { error } = await this.db.rpc('accept_terms', { p_version: version });
+    if (error) throw error;
+  }
+
+  async startLinkEmail(email: string): Promise<void> {
+    // Attaching an email to the anonymous user keeps the same account (and tree); a code confirms it.
+    const { error } = await this.db.auth.updateUser({ email: cleanEmail(email) });
+    if (error) throw authMessage(error);
+  }
+
+  async finishLinkEmail(email: string, code: string): Promise<void> {
+    const { error } = await this.db.auth.verifyOtp({ email: cleanEmail(email), token: cleanCode(code), type: 'email_change' });
+    if (error) throw authMessage(error);
+  }
+
+  async startSignIn(email: string): Promise<void> {
+    const { error } = await this.db.auth.signInWithOtp({ email: cleanEmail(email), options: { shouldCreateUser: false } });
+    if (error) throw authMessage(error);
+  }
+
+  async finishSignIn(email: string, code: string): Promise<void> {
+    const { error } = await this.db.auth.verifyOtp({ email: cleanEmail(email), token: cleanCode(code), type: 'email' });
+    if (error) throw authMessage(error);
+  }
+
+  async deleteAccount(): Promise<void> {
+    const { error } = await this.db.functions.invoke('delete-account', { body: {} });
+    if (error) throw new Error('Could not delete your account. Check your connection and try again.');
+    await this.db.auth.signOut({ scope: 'local' });
+  }
+
+  async reviewQueue(): Promise<ReviewItem[]> {
+    const { data, error } = await this.db.rpc('mod_queue');
+    if (error) throw error;
+    const rows = (data ?? []) as Row[];
+    const urls = await this.sign(rows.map((r) => r.content?.photoPath).filter((x): x is string => !!x));
+    return rows.map((r) => ({
+      postId: r.post_id,
+      kind: r.kind,
+      ownerId: r.owner_id,
+      ownerName: r.owner_name,
+      content: r.content,
+      photoUrl: r.content?.photoPath ? (urls.get(r.content.photoPath) ?? null) : null,
+      hidden: r.hidden,
+      openReports: r.open_reports,
+      reasons: r.reasons ?? [],
+      notes: r.notes ?? [],
+      firstReportedAt: r.first_reported_at,
+      ownerBanned: r.owner_banned,
+    }));
+  }
+
+  async review(postId: string, action: ReviewAction, reason?: string | null): Promise<void> {
+    const { error } = await this.db.rpc('mod_resolve', { p_post: postId, p_action: action, p_reason: reason ?? null });
+    if (error) throw error;
   }
 
   /** Signed URLs for photo paths (the storage policy only signs your own photos and shared ones). */

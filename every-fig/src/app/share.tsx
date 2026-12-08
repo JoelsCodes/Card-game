@@ -8,6 +8,7 @@ import { PostCard } from '../components/PostCard';
 import { InkButton, Page } from '../components/ui';
 import { defaultPhoto, snapshotOf } from '../data/posts';
 import { useTree } from '../data/TreeProvider';
+import { TERMS_VERSION } from '../legal';
 import { colors, fonts } from '../theme';
 import type { Entry, PhotoChoice, PostKind } from '../types';
 
@@ -21,7 +22,8 @@ export default function ShareScreen() {
   const params = useLocalSearchParams<{ kind?: string; id?: string }>();
   const kind: PostKind = params.kind === 'branch' ? 'branch' : 'tree';
   const branchId = kind === 'branch' ? (params.id ?? null) : null;
-  const { tree, mode, photoChoices, listEntries, sharePost, unsharePost } = useTree();
+  const { tree, mode, photoChoices, listEntries, sharePost, unsharePost, acceptTerms } = useTree();
+  const [agreed, setAgreed] = useState(false);
   const branch = branchId ? tree?.branches.find((b) => b.id === branchId) : undefined;
   const post = tree?.posts.find((p) => p.kind === kind && (kind === 'tree' || p.branchId === branchId)) ?? null;
 
@@ -60,7 +62,10 @@ export default function ShareScreen() {
     setBusy(what);
     setError(null);
     try {
-      if (what === 'share') await sharePost(kind, branchId, photoId);
+      if (what === 'share') {
+        if (needsTerms) await acceptTerms(TERMS_VERSION);
+        await sharePost(kind, branchId, photoId);
+      }
       else if (post) await unsharePost(post.id);
       setPicked(undefined);
     } catch (e) {
@@ -71,6 +76,7 @@ export default function ShareScreen() {
   };
 
   const changed = post && photoId !== post.photoEntryId;
+  const needsTerms = tree.profile.termsVersion !== TERMS_VERSION;
 
   return (
     <Page>
@@ -132,11 +138,35 @@ export default function ShareScreen() {
               : 'Every post and photo is checked automatically before it appears. Anyone can report a post or block you.'}
           </Text>
         )}
+        {needsTerms && (!post || changed) && (
+          <Pressable
+            testID="agree-terms"
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: agreed }}
+            onPress={() => setAgreed((v) => !v)}
+            style={styles.agree}
+          >
+            <View style={[styles.box, agreed && styles.boxOn]}>{agreed ? <Text style={styles.tick}>✓</Text> : null}</View>
+            <Text style={styles.agreeText}>
+              I agree to the{' '}
+              <Text style={styles.inlineLink} onPress={() => router.push('/legal/terms')}>
+                Terms of use
+              </Text>
+              . No harassment, hate, sexual or violent content: posts that break the rules are removed and their owners banned.
+            </Text>
+          </Pressable>
+        )}
         {error && <Text style={styles.error}>{error}</Text>}
 
         <View style={styles.actions}>
           {(!post || changed) && (
-            <InkButton testID="share-submit" label={post ? 'Update post' : 'Share'} busy={busy === 'share'} onPress={() => run('share')} />
+            <InkButton
+              testID="share-submit"
+              label={post ? 'Update post' : 'Share'}
+              disabled={needsTerms && !agreed}
+              busy={busy === 'share'}
+              onPress={() => run('share')}
+            />
           )}
           {post && <InkButton testID="share-stop" variant="quiet" label="Stop sharing" busy={busy === 'stop'} onPress={() => run('stop')} />}
           <InkButton variant="quiet" label="See the feed" onPress={() => router.push('/feed')} />
@@ -164,4 +194,10 @@ const styles = StyleSheet.create({
   small: { fontFamily: fonts.italic, fontSize: 15, lineHeight: 21, color: colors.inkSoft },
   error: { fontFamily: fonts.body, fontSize: 16, color: '#9b3b2f' },
   actions: { marginTop: 16, gap: 4 },
+  agree: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', marginTop: 10 },
+  box: { width: 24, height: 24, borderWidth: 1.5, borderColor: colors.ink, borderRadius: 5, marginTop: 2, alignItems: 'center', justifyContent: 'center' },
+  boxOn: { backgroundColor: colors.leafDeep, borderColor: colors.leafDeep },
+  tick: { color: colors.paper, fontSize: 16, lineHeight: 18 },
+  agreeText: { flex: 1, fontFamily: fonts.body, fontSize: 16, lineHeight: 22, color: colors.ink },
+  inlineLink: { textDecorationLine: 'underline' },
 });

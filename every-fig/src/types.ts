@@ -9,6 +9,9 @@ export interface Profile {
   displayName: string;
   treeVisibility: Visibility;
   onboardedAt: string | null;
+  /** When the terms of use were accepted (needed before sharing). */
+  termsAcceptedAt?: string | null;
+  termsVersion?: string | null;
 }
 
 export interface Branch {
@@ -164,6 +167,40 @@ export interface PhotoChoice {
 }
 
 export type ReportReason = 'spam' | 'harassment' | 'hate' | 'sexual' | 'violence' | 'self_harm' | 'other';
+
+/** Who is signed in, and what they may do. */
+export interface Account {
+  /** The email the tree is saved under; null while it lives only on this device's anonymous account. */
+  email: string | null;
+  /** An email change waiting for its code. */
+  pendingEmail: string | null;
+  isModerator: boolean;
+  /** Terms accepted and not banned from sharing. */
+  canShare: boolean;
+}
+
+export interface EntryEdit {
+  name: string;
+  body?: string | null;
+}
+
+export type ReviewAction = 'keep' | 'remove' | 'ban';
+
+/** A post in the moderators' review queue. */
+export interface ReviewItem {
+  postId: string;
+  kind: PostKind;
+  ownerId: string;
+  ownerName: string;
+  content: PostContent;
+  photoUrl?: string | null;
+  hidden: boolean;
+  openReports: number;
+  reasons: ReportReason[];
+  notes: string[];
+  firstReportedAt: string | null;
+  ownerBanned: boolean;
+}
 
 export interface BlockedUser {
   userId: string;
