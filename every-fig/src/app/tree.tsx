@@ -19,6 +19,7 @@ export default function TreeScreen() {
   return (
     <View style={styles.fill}>
       <TreeCanvas
+        limbs={tree.limbs}
         branches={tree.branches}
         segments={tree.segments}
         onBranchPress={openBranch}

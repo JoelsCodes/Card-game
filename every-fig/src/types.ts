@@ -16,14 +16,47 @@ export interface Branch {
   userId: string;
   title: string;
   origin: BranchOrigin;
-  /** Set when this path grew out of another path (a fork); null = grows from the trunk. */
+  /** Set for a sub-path: it grows as a fork off this parent path. Null = a path of its own. */
   parentBranchId: string | null;
-  /** The entry on the parent where this path split off (null = the parent's latest at the time). */
+  /** The entry on the parent where the sub-path forks off (null = the parent's latest at the time). */
   forkEntryId: string | null;
+  /*
+   * Placement, chosen once when the path is created and stored, so the tree is drawn the same
+   * way every time and a time lapse can replay it exactly. Null on old rows: the layout then
+   * derives stand-ins from layoutSeed.
+   */
+  /** The limb this path sprouts from; null = the trunk (only while the tree had no limbs) or a sub-path. */
+  limbId: string | null;
+  /** Where along the limb (or trunk) it sprouts, 0..1 (of the limb's length when the path was made). */
+  attachT: number | null;
+  /** Which side it grows toward: -1 left, 1 right. */
+  side: -1 | 1 | null;
+  /**
+   * Starting angle in degrees. Own paths: above outward-horizontal (up and outward).
+   * Sub-paths: offset from the parent's direction where they fork (positive = upward).
+   */
+  angle: number | null;
   layoutSeed: number;
   visibility: Visibility;
   entryCount: number;
   lastGrownAt: string;
+  createdAt: string;
+}
+
+/**
+ * A main limb: structure only. The trunk grows one on its own about every 8-10 paths.
+ * Never a path: no entries, no label. Paths sprout from it.
+ */
+export interface Limb {
+  id: string;
+  userId: string;
+  /** 0, 1, 2... in the order the tree grew them. */
+  ordinal: number;
+  side: -1 | 1;
+  /** Degrees above outward-horizontal where it leaves the trunk. */
+  angle: number;
+  /** Seed for its gentle bends. */
+  seed: number;
   createdAt: string;
 }
 
@@ -61,6 +94,7 @@ export interface ForkFrom {
 
 export interface TreeData {
   profile: Profile;
+  limbs: Limb[];
   branches: Branch[];
   segments: EntrySegment[];
 }

@@ -17,16 +17,19 @@ export const GROWTH = {
   },
 
   trunk: {
-    /** Bare trunk below the first branch on a young tree. */
+    /** Bare trunk below the first path or limb. */
     groundClearance: 130,
-    /** A bigger tree keeps a taller bare trunk: this fraction of the branch zone is added below it. */
-    bareFraction: 0.2,
-    /** The trunk grows this much taller for every branch that grows from it (room for each new one). */
-    spacingPerBranch: 34,
+    /**
+     * The trunk grows taller with every path: heightPerPathYoung for each of the first youngPaths
+     * (when paths still come straight off the trunk), then heightPerPath each (room for new limbs),
+     */
+    heightPerPathYoung: 34,
+    youngPaths: 12,
+    heightPerPath: 13,
     /** ...and this much for every entry anywhere on the tree. Height has no cap. */
-    heightPerEntry: 2,
-    /** Trunk above the highest branch. */
-    topMargin: 60,
+    heightPerEntry: 1.2,
+    /** Trunk above the newest limb. */
+    topMargin: 70,
     /** Base width for a new tree and at maturity (more branches = thicker). */
     minWidth: 26,
     matureWidth: 130,
@@ -38,11 +41,32 @@ export const GROWTH = {
     pipeFactor: 1.1,
     /** Which trunk image to use: the stage index is the last threshold <= branch count. */
     stageThresholds: [0, 4, 10, 18, 30],
-    /** Gentle S-curve of the trunk, in trunk widths. */
-    sway: 0.45,
+    /** Gentle S-curve of the trunk: amplitude and wavelength in tree points (fixed, so nothing shifts as it grows). */
+    swayAmplitude: 30,
+    swayWavelength: 1700,
     /** Roots spreading over the ground: young tree / mature tree. */
     rootsYoung: 3,
     rootsMature: 7,
+  },
+
+  limb: {
+    /** The trunk grows a new main limb on its own every this many paths (random in the range). */
+    everyMin: 8,
+    everyMax: 10,
+    /** Degrees above horizontal where a limb leaves the trunk (random in the range). */
+    angleMin: 22,
+    angleMax: 62,
+    /** Length of a bare new limb, and how much it lengthens per path that sprouts from it. */
+    baseLength: 240,
+    lengthPerPath: 34,
+    /** Thickness: tip, plus extra at the base, plus what the paths on it carry (pipe model). */
+    tipThickness: 7,
+    baseExtra: 14,
+    /** Gentle bends: degrees of wander, and the length of one drawn step. */
+    wave: 12,
+    stepLength: 22,
+    /** Paths sprout no closer to the trunk than this fraction of the limb. */
+    attachMin: 0.3,
   },
 
   branch: {
@@ -51,10 +75,9 @@ export const GROWTH = {
     /** Wood thickness: tip + perSqrtEntry * sqrt(entries still to come beyond this point, forks included). */
     tipThickness: 5,
     thicknessPerSqrtEntry: 8,
-    /** Preferred direction above outward-horizontal: low branches / high branches, plus a random spread. */
-    riseLow: 16,
-    riseHigh: 72,
-    riseJitter: 28,
+    /** A new path's starting direction, degrees above outward-horizontal (random in the range). */
+    angleMin: 18,
+    angleMax: 70,
     /** Each branch wanders in a slow wave of this many degrees (random between min and max). */
     waveMin: 18,
     waveMax: 46,
@@ -63,9 +86,10 @@ export const GROWTH = {
     /** Never point lower than minAngle or curl back further than maxAngle (90 = straight up). */
     minAngle: -28,
     maxAngle: 132,
-    /** A fork leaves its parent at about this angle. */
-    forkAngle: 40,
-    forkJitter: 16,
+    /** A sub-path forks off its parent at this many degrees (random in the range), sometimes downward. */
+    forkAngleMin: 26,
+    forkAngleMax: 52,
+    forkDownChance: 0.25,
     /** Chance a branch ends in a whimsical curl (else a plain tapering tip). */
     curlChance: 0.75,
     tipLength: 70,
@@ -101,9 +125,14 @@ export const GROWTH = {
     margin: 140,
     /** Path names never look smaller on screen than this fraction of their size at 100%. */
     labelMinScreenScale: 0.85,
-    /** Path names fade out between these zoom levels (too many to read when zoomed far out). */
-    labelFadeOutScale: 0.14,
-    labelFadeInScale: 0.22,
+    /**
+     * Path names fade in from labelFadeOutScale to that + labelFadeRange zoom. The more paths,
+     * the further you zoom in before names show (they would pile up): + labelFadePerPath each, capped.
+     */
+    labelFadeOutScale: 0.12,
+    labelFadeRange: 0.1,
+    labelFadePerPath: 0.006,
+    labelFadeMax: 0.6,
   },
 };
 

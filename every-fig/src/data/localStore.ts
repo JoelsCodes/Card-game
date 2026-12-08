@@ -5,8 +5,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
 import { ART_COUNTS } from '../tree/art';
+import { planPlacement } from '../tree/placement';
 import { newSegmentLook } from '../tree/random';
-import type { Branch, BranchOrigin, Entry, ForkFrom, NewEntry, Profile, TreeData, Visibility } from '../types';
+import type { Branch, BranchOrigin, Entry, ForkFrom, Limb, NewEntry, Profile, TreeData, Visibility } from '../types';
 import { cleanName, validateNewEntry, type TreeStore } from './store';
 
 const KEY = 'everyfig:local:v1';
@@ -14,6 +15,8 @@ const KEY = 'everyfig:local:v1';
 interface LocalDb {
   userId: string;
   profile: Profile | null;
+  /** Missing in saves from before limbs existed. */
+  limbs?: Limb[];
   branches: Branch[];
   entries: Entry[];
 }
@@ -26,7 +29,8 @@ export class LocalStore implements TreeStore {
   private async read(): Promise<LocalDb> {
     if (this.db) return this.db;
     const raw = await AsyncStorage.getItem(KEY);
-    this.db = raw ? (JSON.parse(raw) as LocalDb) : { userId: randomUUID(), profile: null, branches: [], entries: [] };
+    this.db = raw ? (JSON.parse(raw) as LocalDb) : { userId: randomUUID(), profile: null, limbs: [], branches: [], entries: [] };
+    this.db.limbs ??= [];
     return this.db;
   }
 
@@ -51,9 +55,13 @@ export class LocalStore implements TreeStore {
       ...b,
       parentBranchId: b.parentBranchId ?? null,
       forkEntryId: b.forkEntryId ?? null,
+      limbId: b.limbId ?? null,
+      attachT: b.attachT ?? null,
+      side: b.side ?? null,
+      angle: b.angle ?? null,
       entryCount: db.entries.filter((e) => e.branchId === b.id).length,
     }));
-    return { profile: db.profile, branches, segments: db.entries };
+    return { profile: db.profile, limbs: db.limbs ?? [], branches, segments: db.entries };
   }
 
   private newBranch(db: LocalDb, title: string, origin: BranchOrigin, from?: ForkFrom | null): Branch {
@@ -68,6 +76,16 @@ export class LocalStore implements TreeStore {
       parentBranchId = from.branchId;
       forkEntryId = at?.id ?? null;
     }
+    // Where it grows (and whether the trunk grows a new limb first): decided once, stored.
+    const limbs = (db.limbs ??= []);
+    const parent = parentBranchId ? db.branches.find((x) => x.id === parentBranchId)! : null;
+    const plan = planPlacement(db.userId, limbs, db.branches, parent);
+    let limbId = plan.limbId;
+    if (plan.newLimb) {
+      const limb: Limb = { id: randomUUID(), userId: db.userId, ...plan.newLimb, createdAt: t };
+      limbs.push(limb);
+      if (plan.onNewLimb) limbId = limb.id;
+    }
     const b: Branch = {
       id: randomUUID(),
       userId: db.userId,
@@ -75,6 +93,10 @@ export class LocalStore implements TreeStore {
       origin,
       parentBranchId,
       forkEntryId,
+      limbId,
+      attachT: plan.attachT,
+      side: plan.side,
+      angle: plan.angle,
       layoutSeed: Math.floor(Math.random() * 2 ** 31),
       visibility: 'private',
       entryCount: 0,

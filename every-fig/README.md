@@ -66,7 +66,8 @@ scripts/make-placeholder-art.js
 | Table | What it holds |
 |---|---|
 | `profiles` | one per user: `display_name`, `tree_visibility` (private / shared), `onboarded_at` |
-| `branches` | a path: `title`, `origin` (choice / trying / path), `parent_branch_id` + `fork_entry_id` (set when the path grew out of another path), `layout_seed`, `visibility`, `entry_count`, `last_grown_at` |
+| `limbs` | main limbs the trunk grows on its own (structure only): `ordinal`, `side`, `angle`, `seed` |
+| `branches` | a path: `title`, `origin` (choice / trying / path), `parent_branch_id` + `fork_entry_id` (sub-paths), stored placement `limb_id`, `attach_t`, `side`, `angle`, plus `layout_seed`, `visibility`, `entry_count`, `last_grown_at` |
 | `entries` | one segment each: `kind` (note / photo / journal), `name` (required), `body`, `photo_path`, and the segment's look: `segment_variant`, `segment_scale` (0.85-1.15), `segment_angle` (degrees) |
 | `follows` | `follower_id` -> `followee_id` |
 | `photo_limits`, `default_photo_limits` | per-user photo quota; no row / null = unlimited |
@@ -76,9 +77,12 @@ scripts/make-placeholder-art.js
 - The segment's random look is chosen **once** when the entry is saved and stored, so the tree
   looks identical on every device and never shuffles.
 - There is no decay state anywhere: branches never wither.
-- **Forks** (`*_branch_forks.sql`): a path can grow out of another of the same user's paths, at one
-  of its entries (default: its latest). A trigger blocks loops and other people's paths; deleting
-  the parent moves its forks back to the trunk.
+- **Sub-paths** (`*_branch_forks.sql`): a path can be a sub-path of another of the same user's
+  paths, forking off at one of its entries (default: its latest). A trigger blocks loops and other
+  people's paths; deleting the parent turns its sub-paths into paths of their own.
+- **Placement** (`*_limbs_and_placement.sql`): each path's limb, attach point, side and angle are
+  stored when it is created (by `src/tree/placement.ts`, or filled by a trigger for onboarding) and
+  cannot change afterwards, so the tree draws the same everywhere and a time lapse can replay it.
 - Photos live in the private `entry-photos` bucket at `{user_id}/{entry_id}.jpg`. The upload
   policy calls `photo_quota_ok()`; to limit storage later, set `default_photo_limits` or add a
   `photo_limits` row. No payments or ads.
@@ -89,18 +93,23 @@ scripts/make-placeholder-art.js
 
 All numbers are in `src/config/growth.ts`.
 
-- Every path grows from the tree itself: a **new path** is a branch off the trunk (alternating
-  sides, newer ones higher), or a **fork** out of another path where that path led somewhere new
-  ("Branch off here" on a path's page). Nothing grows out of the foliage.
-- The trunk gets **taller** with every entry and every branch from it, so there is always room for
-  the next one, and **thicker** with every branch (mature at about 30, `trunk.matureBranches`,
-  then it keeps going). Trunk art steps through 5 stages.
+- **Limbs**: the trunk grows a new main limb on its own about every 8-10 paths, on the lighter
+  side at a random angle. Limbs are structure only (no entries, no label, not tappable) and
+  lengthen and thicken a little with each path on them.
+- **Branches**: every path is a branch. A new path sprouts from a random point along a limb
+  (favoring limbs and sides with fewer paths), angled up and outward; from the trunk while there
+  are no limbs yet.
+- **Forks**: only a sub-path (e.g. Baking under Cooking) forks a branch, off its parent path.
+- The trunk gets **taller** with every path and entry (new limbs grow near the top) and **thicker**
+  with every branch (mature at about 30, then it keeps going). Trunk art steps through 5 stages.
+- Everything is placed from stored values and creation order, so older parts never move: the tree
+  at any earlier moment is the same tree cut short (tested), ready for a time lapse.
 - Each **entry** adds one curved segment (85-115% of the base length). Branches wander in slow
   waves and most end in a curl; wood thickness follows how much grows beyond each point, so limbs
   taper to twigs. The straight hand-drawn images are bent along these curves (Skia meshes).
 - **Foliage** never hides the branches: leaves sit along the outer wood and fan around the tips,
   with soft watercolor washes *behind* the wood. More branches = a fuller head of leaves.
-- Path names keep a readable size on screen and fade out when zoomed far out.
+- Path names keep a readable size on screen; on crowded trees they appear as you zoom in.
 - A branch bears **figs** from `figs.minEntries` (5) entries, one more every 3 entries.
   `figs.minDaysSpan` can require the entries to span some days.
 - Drag to follow branches past the screen edge, pinch to zoom, tap a branch (or its label or figs)
@@ -111,7 +120,7 @@ All numbers are in `src/config/growth.ts`.
 ```bash
 npm run typecheck
 npm test                                              # layout unit tests
-npx expo export -p web && NODE_PATH=$(npm root -g) node tests/e2e/web.js   # headless walk-through
+npx expo export -p web && NODE_PATH=$(npm root -g) node --import tsx tests/e2e/web.js   # headless walk-through
 supabase/tests/run.sh                                 # schema + RLS on a throwaway Postgres
 ```
 

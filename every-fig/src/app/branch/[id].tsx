@@ -1,4 +1,4 @@
-// A branch's entries, newest first. Share this branch on its own from here, or grow a new path out of it.
+// A branch's entries, newest first. Share this branch on its own from here, or add a sub-path that forks off it.
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -62,11 +62,11 @@ export default function BranchScreen() {
       <Text style={styles.meta}>
         {branch.entryCount} {branch.entryCount === 1 ? 'entry' : 'entries'}
         {figs > 0 ? ` · bearing ${figs} ${figs === 1 ? 'fig' : 'figs'}` : ''}
-        {forks > 0 ? ` · ${forks} ${forks === 1 ? 'path grew' : 'paths grew'} from here` : ''}
+        {forks > 0 ? ` · ${forks} ${forks === 1 ? 'sub-path' : 'sub-paths'}` : ''}
       </Text>
       {parent && (
         <Pressable onPress={() => router.replace(`/branch/${parent.id}`)} hitSlop={8}>
-          <Text style={styles.meta}>Grew out of “{parent.title}”</Text>
+          <Text style={styles.meta}>A sub-path of “{parent.title}”</Text>
         </Pressable>
       )}
 
@@ -90,7 +90,7 @@ export default function BranchScreen() {
           <Text style={styles.addText}>+ Add to this path</Text>
         </Pressable>
         <Pressable testID="fork-branch" onPress={() => forkHere()} hitSlop={8} style={styles.fork}>
-          <Text style={styles.forkText}>This led somewhere new? Grow a path from here</Text>
+          <Text style={styles.forkText}>+ Add a sub-path</Text>
         </Pressable>
       </View>
     </Page>
@@ -112,7 +112,7 @@ function EntryCard({ entry, onBranchOff }: { entry: Entry; onBranchOff: () => vo
         </Text>
       ) : null}
       <Pressable testID={`branch-off-${entry.id}`} onPress={onBranchOff} hitSlop={8}>
-        <Text style={styles.branchOff}>Branch off here ↗</Text>
+        <Text style={styles.branchOff}>Start a sub-path here ↗</Text>
       </Pressable>
     </View>
   );

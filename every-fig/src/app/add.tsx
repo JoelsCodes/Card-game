@@ -1,5 +1,5 @@
 // Add an entry: to a new path (new branch) or an existing one (that branch grows).
-// A new path grows from the trunk, or out of another path when that path led to it.
+// A new path is a branch of its own (sprouting from a limb), or a sub-path that forks off its parent path.
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
@@ -97,9 +97,9 @@ export default function AddScreen() {
           )}
           {isNew && branches.length > 0 && (
             <>
-              <Text style={styles.label}>Grows from</Text>
+              <Text style={styles.label}>Is it part of a bigger path?</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pills}>
-                <Pill testID="from-trunk" label="The trunk" on={growFrom === ''} onPress={() => setGrowFrom('')} />
+                <Pill testID="from-trunk" label="No, its own path" on={growFrom === ''} onPress={() => setGrowFrom('')} />
                 {branches.map((b) => (
                   <Pill key={b.id} testID={`from-${b.id}`} label={b.title} on={growFrom === b.id} onPress={() => setGrowFrom(b.id)} />
                 ))}
@@ -107,9 +107,9 @@ export default function AddScreen() {
               <Text style={styles.hint}>
                 {growFrom
                   ? params.forkEntry && growFrom === params.forkFrom
-                    ? 'It will branch off where you chose on that path.'
-                    : 'It will branch off where that path is now.'
-                  : 'A brand-new branch from the trunk. The tree grows a little taller to make room.'}
+                    ? 'A sub-path: it forks off that path where you chose.'
+                    : 'A sub-path: it forks off that path where it is now.'
+                  : 'A new branch of its own, sprouting from one of the tree’s limbs.'}
               </Text>
             </>
           )}

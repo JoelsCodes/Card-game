@@ -35,11 +35,12 @@ import {
 } from 'react-native-gesture-handler';
 import { Extrapolation, interpolate, useDerivedValue, useSharedValue, withDecay, withTiming, Easing, type SharedValue } from 'react-native-reanimated';
 import { GROWTH } from '../config/growth';
-import type { Branch, EntrySegment } from '../types';
+import type { Branch, EntrySegment, Limb } from '../types';
 import { ART_COUNTS, ART_METRICS, useTreeImages, type TreeImages } from './art';
 import { hitTestBranch, layoutTree, type SpinePoint, type SpriteGeom, type Strip, type TreeLayout } from './layout';
 
 interface Props {
+  limbs: Limb[];
   branches: Branch[];
   segments: EntrySegment[];
   onBranchPress?: (branchId: string) => void;
@@ -51,10 +52,10 @@ interface Props {
 
 const LABEL_FONT = require('@expo-google-fonts/eb-garamond/400Regular_Italic/EBGaramond_400Regular_Italic.ttf');
 
-export function TreeCanvas({ branches, segments, onBranchPress, focus, bottomInset = 0 }: Props) {
+export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bottomInset = 0 }: Props) {
   const images = useTreeImages();
   const font = useFont(LABEL_FONT, 17);
-  const layout = useMemo(() => layoutTree(branches, segments, ART_COUNTS), [branches, segments]);
+  const layout = useMemo(() => layoutTree({ limbs, branches, segments }, ART_COUNTS), [limbs, branches, segments]);
   const [size, setSize] = useState({ w: 0, h: 0 });
 
   const tx = useSharedValue(0);
@@ -306,6 +307,20 @@ const TreeDrawing = memo(function TreeDrawing({
       let i = 0;
       for (const [image, mesh] of byImg) layers.push({ key: `d${d}-${i++}`, image, mesh });
     }
+    // Main limbs over the branches that sprout from them (and under the trunk).
+    const limbImg = new Map<SkImage, Mesh>();
+    const addLimb = (img: SkImage | null, s: Strip) => {
+      if (!img) return;
+      const m = limbImg.get(img) ?? newMesh();
+      limbImg.set(img, m);
+      addStrip(m, s.points, img, wood, s.flip);
+    };
+    for (const l of layout.limbs) {
+      for (const s of l.pieces) addLimb(images.segments[s.variant - 1], s);
+      if (l.tip) addLimb(images.tip, l.tip);
+    }
+    let k = 0;
+    for (const [image, mesh] of limbImg) layers.push({ key: `limb-${k++}`, image, mesh });
     return layers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout, images.segments, images.tip]);
@@ -362,6 +377,9 @@ const TreeDrawing = memo(function TreeDrawing({
   }, [layout, images.fig]);
 
   const g = layout.ground;
+  const V = GROWTH.view;
+  const fadeOut = Math.min(V.labelFadeMax, V.labelFadeOutScale + V.labelFadePerPath * layout.branches.length);
+  const fade: [number, number] = [fadeOut, fadeOut + V.labelFadeRange];
   return (
     <Group>
       {/* Soft green air behind the crown. The branches stay in front, first and foremost. */}
@@ -381,7 +399,7 @@ const TreeDrawing = memo(function TreeDrawing({
       {leaderMesh && images.tip && <WoodMesh mesh={leaderMesh} image={images.tip} />}
       {leafBatches.map((b, i) => b && <Atlas key={`l${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
       {figBatch && <Atlas image={figBatch.img} sprites={figBatch.sprites} transforms={figBatch.transforms} />}
-      <Group>{font && layout.branches.map((br) => <Label key={br.id} title={br.title} label={br.label} font={font} scale={scale} />)}</Group>
+      <Group>{font && layout.branches.map((br) => <Label key={br.id} title={br.title} label={br.label} font={font} scale={scale} fade={fade} />)}</Group>
     </Group>
   );
 });
@@ -395,11 +413,14 @@ function Label({
   label,
   font,
   scale,
+  fade,
 }: {
   title: string;
   label: { x: number; y: number; align: 'left' | 'right' };
   font: SkFont;
   scale: SharedValue<number>;
+  /** Zoom at which the name is gone, and fully shown. */
+  fade: [number, number];
 }) {
   const text = title.length > 30 ? title.slice(0, 29).trimEnd() + '…' : title;
   const w = font.getTextWidth(text);
@@ -410,7 +431,7 @@ function Label({
     return [{ translateX: x }, { translateY: y }, { scale: k }, { translateX: -x }, { translateY: -y }];
   });
   const opacity = useDerivedValue(() =>
-    interpolate(scale.value, [V.labelFadeOutScale, V.labelFadeInScale], [0, 1], Extrapolation.CLAMP),
+    interpolate(scale.value, fade, [0, 1], Extrapolation.CLAMP),
   );
   return (
     <Group transform={transform} opacity={opacity}>

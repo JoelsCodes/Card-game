@@ -1,6 +1,7 @@
 import { randomUUID } from 'expo-crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Branch, Entry, EntrySegment, ForkFrom, NewEntry, Profile, TreeData, Visibility } from '../types';
+import { planPlacement } from '../tree/placement';
+import type { Branch, Entry, EntrySegment, ForkFrom, Limb, NewEntry, Profile, TreeData, Visibility } from '../types';
 import { PHOTO_BUCKET } from './supabase';
 import { cleanName, QuotaError, validateNewEntry, type TreeStore } from './store';
 
@@ -20,10 +21,24 @@ const toBranch = (r: Row): Branch => ({
   origin: r.origin,
   parentBranchId: r.parent_branch_id ?? null,
   forkEntryId: r.fork_entry_id ?? null,
+  limbId: r.limb_id ?? null,
+  attachT: r.attach_t ?? null,
+  side: r.side ?? null,
+  angle: r.angle ?? null,
   layoutSeed: r.layout_seed,
   visibility: r.visibility,
   entryCount: r.entry_count,
   lastGrownAt: r.last_grown_at,
+  createdAt: r.created_at,
+});
+
+const toLimb = (r: Row): Limb => ({
+  id: r.id,
+  userId: r.user_id,
+  ordinal: r.ordinal,
+  side: r.side,
+  angle: r.angle,
+  seed: r.seed,
   createdAt: r.created_at,
 });
 
@@ -71,13 +86,20 @@ export class SupabaseStore implements TreeStore {
     const { data: p, error: pe } = await this.db.from('profiles').select('*').eq('id', uid).maybeSingle();
     if (pe) throw pe;
     if (!p || !p.onboarded_at) return null;
-    const [b, s] = await Promise.all([
+    const [l, b, s] = await Promise.all([
+      this.db.from('limbs').select('*').eq('user_id', uid).order('ordinal'),
       this.db.from('branches').select('*').eq('user_id', uid).order('created_at'),
       this.db.from('entries').select(SEGMENT_COLS).eq('user_id', uid).order('created_at'),
     ]);
+    if (l.error) throw l.error;
     if (b.error) throw b.error;
     if (s.error) throw s.error;
-    return { profile: toProfile(p), branches: b.data.map(toBranch), segments: s.data.map(toSegment) };
+    return {
+      profile: toProfile(p),
+      limbs: l.data.map(toLimb),
+      branches: b.data.map(toBranch),
+      segments: s.data.map(toSegment),
+    };
   }
 
   async completeOnboarding(name: string, choices: string[], trying: string): Promise<void> {
@@ -93,6 +115,35 @@ export class SupabaseStore implements TreeStore {
   async createBranch(title: string, first: NewEntry, from?: ForkFrom | null) {
     const uid = await this.uid();
     validateNewEntry(first);
+    // Decide where the path grows (and whether the trunk grows a new limb first), once, and store it.
+    const [l, b] = await Promise.all([
+      this.db.from('limbs').select('*').eq('user_id', uid),
+      this.db.from('branches').select('id, parent_branch_id, limb_id, side, created_at').eq('user_id', uid),
+    ]);
+    if (l.error) throw l.error;
+    if (b.error) throw b.error;
+    const paths = b.data.map((r: Row) => ({
+      id: r.id,
+      parentBranchId: r.parent_branch_id,
+      limbId: r.limb_id,
+      side: r.side,
+      createdAt: r.created_at,
+    }));
+    const parent = from ? paths.find((p) => p.id === from.branchId) : null;
+    if (from && !parent) throw new Error('That path no longer exists.');
+    const plan = planPlacement(uid, l.data.map(toLimb), paths, parent ?? null);
+    let limbId = plan.limbId;
+    let newLimbId: string | null = null;
+    if (plan.newLimb) {
+      const { data: limb, error: le } = await this.db
+        .from('limbs')
+        .insert({ user_id: uid, ...plan.newLimb })
+        .select('id')
+        .single();
+      if (le) throw le;
+      newLimbId = limb.id;
+      if (plan.onNewLimb) limbId = limb.id;
+    }
     const { data, error } = await this.db
       .from('branches')
       .insert({
@@ -101,10 +152,17 @@ export class SupabaseStore implements TreeStore {
         origin: 'path',
         parent_branch_id: from?.branchId ?? null,
         fork_entry_id: from?.entryId ?? null, // the database fills in the parent's latest
+        limb_id: limbId,
+        attach_t: plan.attachT,
+        side: plan.side,
+        angle: plan.angle,
       })
       .select('*')
       .single();
-    if (error) throw error;
+    if (error) {
+      if (newLimbId) await this.db.from('limbs').delete().eq('id', newLimbId);
+      throw error;
+    }
     try {
       const entry = await this.addEntry(data.id, first);
       return { branch: { ...toBranch(data), entryCount: 1 }, entry };

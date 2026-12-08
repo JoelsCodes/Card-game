@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Headless end-to-end check on the web build (phone viewport 390x800), local store mode.
- *   npx expo export -p web && NODE_PATH=$(npm root -g) node tests/e2e/web.js [outDir]
+ *   npx expo export -p web && NODE_PATH=$(npm root -g) node --import tsx tests/e2e/web.js [outDir]
  * Walks onboarding, checks the tree, opens a branch, adds entries until a branch bears figs,
  * then loads a large sample tree. Saves screenshots to outDir (default: tests/e2e/shots).
  */
@@ -9,6 +9,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { chromium } = require('playwright');
+const { makeDb } = require('./fixture.ts');
 
 const DIST = path.join(__dirname, '..', '..', 'dist');
 const OUT = path.resolve(process.argv[2] || path.join(__dirname, 'shots'));
@@ -119,44 +120,34 @@ function check(cond, msg) {
   check(await page.getByText('6 entries · bearing 1 fig').isVisible(), 'branch with 6 entries bears a fig');
   check(await page.getByText('Gregg outlines are starting to make sense.').isVisible(), 'journal text shows on the branch');
 
-  // A path that led somewhere new: branch off at "Lesson 2" into a new path.
+  // A sub-path (Court reporting under Learning shorthand), forking off at "Lesson 2".
   const lesson2 = db.entries.find((e) => e.name === 'Lesson 2');
   await tid(`branch-off-${lesson2.id}`).click();
   await tid('path-title').waitFor();
-  check(await page.getByText('It will branch off where you chose on that path.').isVisible(), 'add screen knows where the fork starts');
+  check(await page.getByText('A sub-path: it forks off that path where you chose.').isVisible(), 'add screen knows where the sub-path forks');
   await tid('path-title').fill('Court reporting');
   await tid('entry-name').fill('Watched a deposition');
   await shot('9b-fork');
   await tid('entry-save').click();
-  await page.getByText('1 path grew from here').waitFor({ timeout: 15000 });
+  await page.getByText(/· 1 sub-path/).waitFor({ timeout: 15000 });
   const forked = await page.evaluate(() => JSON.parse(localStorage.getItem('everyfig:local:v1')));
   const court = forked.branches.find((b) => b.title === 'Court reporting');
-  check(court && court.parentBranchId === shorthand.id && court.forkEntryId === lesson2.id, 'the new path grows out of shorthand at Lesson 2');
+  check(
+    forked.branches.every((b) => (b.side === 1 || b.side === -1) && typeof b.angle === 'number') &&
+      forked.branches.filter((b) => !b.parentBranchId).every((b) => typeof b.attachT === 'number'),
+    'every path stores its side, angle and attach point when created',
+  );
+  check(court && court.parentBranchId === shorthand.id && court.forkEntryId === lesson2.id, 'the sub-path forks off shorthand at Lesson 2');
   await page.goto(`${base}/branch/${court.id}`);
-  check(await page.getByText("Grew out of “Learning shorthand”").waitFor({ timeout: 15000 }).then(() => true, () => false), "a fork shows where it grew from");
+  check(await page.getByText("A sub-path of “Learning shorthand”").waitFor({ timeout: 15000 }).then(() => true, () => false), "a sub-path shows its parent");
   await page.goto(base);
   await tid('add-button').waitFor({ timeout: 20000 });
-  check(await page.getByText('7 branches · 12 entries').isVisible(), 'the fork is a branch of its own');
+  check(await page.getByText('7 branches · 12 entries').isVisible(), 'the sub-path is a branch too');
 
-  // A big, long-lived tree: 33 branches, ~260 entries, to check the mature trunk and panning.
-  await page.evaluate(() => {
-    const db = JSON.parse(localStorage.getItem('everyfig:local:v1'));
-    const words = ['Pottery', 'Running', 'Spanish', 'Choir', 'Night school', 'Gardening', 'Baking bread', 'Chess', 'Sailing', 'Watercolor', 'Volunteering', 'Climbing', 'Poetry readings', 'Cello', 'Sourdough', 'Birdwatching', 'Woodwork', 'Novel draft', 'Photography', 'Swimming', 'Calligraphy', 'Dance', 'Astronomy', 'Hiking', 'Knitting', 'Podcasting'];
-    let t = Date.parse('2026-01-01T00:00:00Z');
-    let seed = 7;
-    const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    words.forEach((w, i) => {
-      const id = 'b-' + w;
-      // Every fourth path grew out of the one before it.
-      const parentBranchId = i % 4 === 3 ? 'b-' + words[i - 1] : null;
-      db.branches.push({ id, userId: db.userId, title: w, origin: 'path', parentBranchId, forkEntryId: null, layoutSeed: Math.floor(r() * 1e9), visibility: 'private', entryCount: 0, lastGrownAt: new Date(t).toISOString(), createdAt: new Date((t += 3600e3)).toISOString() });
-      const n = 1 + Math.floor(r() * r() * 22);
-      for (let k = 0; k < n; k++) {
-        db.entries.push({ id: `${id}-${k}`, branchId: id, kind: 'note', name: `${w} ${k + 1}`, body: null, photoPath: null, createdAt: new Date((t += 60e3)).toISOString(), segmentVariant: 1 + Math.floor(r() * 6), segmentScale: 0.85 + r() * 0.3, segmentAngle: r() * 8 - 4 });
-      }
-    });
-    localStorage.setItem('everyfig:local:v1', JSON.stringify(db));
-  });
+  // A big, long-lived tree grown through the real placement planner: 33 paths, ~260 entries, to check the mature trunk and panning.
+  const words = ['Cooking', 'Running', 'Spanish', 'Choir', 'Night school', 'Gardening', 'Baking bread', 'Chess', 'Sailing', 'Watercolor', 'Volunteering', 'Climbing', 'Poetry readings', 'Cello', 'Sourdough', 'Birdwatching', 'Woodwork', 'Novel draft', 'Photography', 'Swimming', 'Calligraphy', 'Dance', 'Astronomy', 'Hiking', 'Knitting', 'Podcasting', 'Pottery', 'Spin class', 'Jazz', 'Tango', 'Origami', 'Glassblowing', 'Fencing'];
+  const big = makeDb(33, { titles: words, seed: 7, name: 'Esther' });
+  await page.evaluate((db) => localStorage.setItem('everyfig:local:v1', JSON.stringify(db)), big);
   await page.goto(base);
   await tid('add-button').waitFor({ timeout: 20000 });
   await page.waitForTimeout(1500);

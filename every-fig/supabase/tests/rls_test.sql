@@ -183,4 +183,52 @@ delete from branches where title = 'Poet';
 select pg_temp.check(
   (select parent_branch_id is null and fork_entry_id is null from branches where title = 'Poetry readings'),
   'when a parent path is deleted, its forks grow from the trunk');
+-- Limbs and stored placement.
+select pg_temp.check(
+  (select bool_and(side in (-1, 1) and angle between 18 and 70 and attach_t between 0 and 1) from branches where parent_branch_id is null),
+  'paths made by onboarding get a stored side, angle and attach point');
+select pg_temp.check(
+  (select count(*) filter (where side = -1) between 1 and 2 from branches where limb_id is null and parent_branch_id is null),
+  'onboarding paths are balanced across the trunk');
+insert into limbs (user_id, ordinal, side, angle) values (auth.uid(), 0, 1, 40);
+insert into branches (user_id, title, origin, limb_id, attach_t, angle)
+  select auth.uid(), 'Pottery', 'path', id, 0.5, 35 from limbs where ordinal = 0;
+select pg_temp.check((select side from branches where title = 'Pottery') = 1, 'a path on a limb grows toward the limb''s side');
+insert into branches (user_id, title, origin, parent_branch_id, limb_id)
+  select auth.uid(), 'Raku', 'path', b.id, b.limb_id from branches b where b.title = 'Pottery';
+select pg_temp.check(
+  (select limb_id is null and attach_t is null and side = 1 and angle is not null from branches where title = 'Raku'),
+  'a sub-path forks off its parent: no limb of its own, the parent''s side');
+do $$ begin
+  begin
+    update branches set angle = 10 where title = 'Pottery';
+    raise exception 'FAILED: placement changed';
+  exception when raise_exception then
+    if sqlerrm like 'FAILED%' then raise; end if;
+    raise notice 'ok   a path''s placement is fixed once created';
+  end;
+end $$;
+select set_config('t.ana_limb', (select id::text from limbs where ordinal = 0), false);
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+select pg_temp.check((select count(*) from limbs) = 0, 'someone else''s limbs are hidden while their tree is private');
+do $$ begin
+  begin
+    insert into limbs (user_id, ordinal, side, angle) values ('00000000-0000-0000-0000-00000000000a', 5, 1, 40);
+    raise exception 'FAILED: limb for another user';
+  exception when insufficient_privilege then raise notice 'ok   you cannot grow limbs on someone else''s tree';
+  end;
+  begin
+    insert into branches (user_id, title, origin, limb_id)
+      values (auth.uid(), 'Squatter', 'path', current_setting('t.ana_limb')::uuid);
+    raise exception 'FAILED: path on someone else''s limb';
+  exception when raise_exception then
+    if sqlerrm like 'FAILED%' then raise; end if;
+    raise notice 'ok   a path can only grow from your own limbs';
+  end;
+end $$;
+reset role;
+update profiles set tree_visibility = 'shared' where id = '00000000-0000-0000-0000-00000000000a';
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
+select pg_temp.check((select count(*) from limbs) = 1, 'limbs show with a shared tree');
 \warn all RLS checks passed
