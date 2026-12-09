@@ -10,6 +10,8 @@
  *      from the paper colour, so a pale watercolor wash becomes a pale, see-through wash and no
  *      white halo is left around edges. Wood (trunk, branches, tip) is made solid inside its
  *      outline so branches can tuck behind it.
+ *      Soft edge pixels have the white unmixed from their colour, and the edge is pulled in by about
+ *      1 pixel of the 3x export and feathered by the same, so no pale fringe shows on dark.
  *   2. Empty space around the drawing is trimmed.
  *   3. It is fitted into its frame by the piece's convention (leaf stem at the left middle, fig stem
  *      at the top centre, grass standing on the bottom centre, wood filling its band) and written
@@ -176,6 +178,59 @@ function keepAlpha(rgba, w, h, wood) {
   return out;
 }
 
+/**
+ * Undoes the white the image generator blended into soft edge pixels: for every partly transparent
+ * pixel, colour = (pixel - (1 - alpha) * white) / alpha, so the edge carries paint colour, not
+ * paint mixed with white (which shows as a pale rim on a dark background).
+ */
+function unmixWhite(rgba) {
+  for (let i = 0; i < rgba.length; i += 4) {
+    const a = rgba[i + 3] / 255;
+    if (a <= 0 || a >= 1) continue;
+    for (let k = 0; k < 3; k++) rgba[i + k] = Math.round(clamp01((rgba[i + k] / 255 - (1 - a)) / a) * 255);
+  }
+  return rgba;
+}
+
+/** Separable min (erode) or box-mean (blur) over a (2r+1)² square of a w×h float array. */
+function filter2(src, w, h, r, kind) {
+  const pass = (a, horizontal) => {
+    const out = new Float32Array(a.length);
+    const len = horizontal ? w : h, lines = horizontal ? h : w;
+    for (let line = 0; line < lines; line++)
+      for (let p = 0; p < len; p++) {
+        let v = kind === 'min' ? Infinity : 0, count = 0;
+        for (let d = -r; d <= r; d++) {
+          const q = p + d;
+          // Outside the image counts as clear, so edges touching the border erode too.
+          const x = q < 0 || q >= len ? 0 : a[horizontal ? line * w + q : q * w + line];
+          if (kind === 'min') v = Math.min(v, x);
+          else { v += x; count++; }
+        }
+        out[horizontal ? line * w + p : p * w + line] = kind === 'min' ? v : v / count;
+      }
+    return out;
+  };
+  return pass(pass(src, true), false);
+}
+
+/**
+ * Shrinks the alpha edge inward by r pixels, then feathers it by r pixels, so no pale fringe
+ * is left but the watercolor edge stays soft. Never makes a pixel more opaque than it was.
+ */
+function tightenEdge(rgba, w, h, r) {
+  const n = w * h;
+  const alpha = new Float32Array(n);
+  for (let i = 0; i < n; i++) alpha[i] = rgba[i * 4 + 3];
+  const soft = filter2(filter2(alpha, w, h, r, 'min'), w, h, r, 'mean');
+  for (let i = 0; i < n; i++) {
+    const a = Math.round(Math.min(soft[i], alpha[i]));
+    rgba[i * 4 + 3] = a;
+    if (a === 0) rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = 0;
+  }
+  return rgba;
+}
+
 /** True when an image has a real transparent background (at least 5% of it fully clear). */
 function hasOwnAlpha(rgba, w, h) {
   let clear = 0;
@@ -263,14 +318,22 @@ async function processPiece(file, piece, outName) {
   let rgba, info;
   if (hasOwnAlpha(own.data, own.info.width, own.info.height)) {
     info = own.info;
-    rgba = keepAlpha(own.data, info.width, info.height, piece.wood);
+    rgba = unmixWhite(keepAlpha(own.data, info.width, info.height, piece.wood));
   } else {
     const flat = await src.flatten({ background: '#ffffff' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     info = flat.info;
     rgba = removePaper(flat.data, info.width, info.height, piece.wood);
   }
   // The ground keeps its whole frame (its wash fades out to the edges); everything else is trimmed.
-  const box = piece.fit === 'frame' ? { left: 0, top: 0, width: info.width, height: info.height } : trimBox(rgba, info.width, info.height);
+  let box = piece.fit === 'frame' ? { left: 0, top: 0, width: info.width, height: info.height } : trimBox(rgba, info.width, info.height);
+  if (box && piece.fit !== 'frame') {
+    // Edge clean-up: about 1 pixel of the largest export, measured in source pixels.
+    const S = SCALES[SCALES.length - 1];
+    const at = placement(piece, S, piece.w * S, piece.h * S, box.width, box.height);
+    const r = Math.max(1, Math.round(box.width / at.w));
+    tightenEdge(rgba, info.width, info.height, r);
+    box = trimBox(rgba, info.width, info.height);
+  }
   if (!box) return { written, warnings: [`${path.basename(file)}: nothing drawn (it is all white), skipped`] };
   const cut = await sharp(rgba, { raw: { width: info.width, height: info.height, channels: 4 } }).extract(box).png().toBuffer();
   const warnings = [];
@@ -391,4 +454,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { removePaper, keepAlpha, hasOwnAlpha, trimBox, placement, PIECES };
+module.exports = { removePaper, keepAlpha, hasOwnAlpha, unmixWhite, tightenEdge, trimBox, placement, PIECES };
