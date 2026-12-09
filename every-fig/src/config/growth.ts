@@ -321,6 +321,9 @@ export const GROWTH = {
     margin: 140,
     /** Path names never look smaller on screen than this fraction of their size at 100%. */
     labelMinScreenScale: 0.85,
+    /** Below these zooms leaves are drawn bigger and fewer (levels 1 and 2), so the crown reads green from afar. */
+    lodNear: 0.24,
+    lodFar: 0.12,
     /** At most this many path names show at once (newest growth first); tap a branch to see its name. */
     maxLabels: 10,
     /** The view opens with the newest growth this far down the screen (fraction of its height). */
