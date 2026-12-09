@@ -142,6 +142,8 @@ export interface ArtCounts {
 
 /** Out of 100 leaves on a path, about this many use its second drawing; the rest use its main one. */
 const SECOND_LEAF_SHARE = 18;
+/** Figs are drawn this many times the size of a mid-sized leaf. */
+const FIG_TO_LEAF = 1.2;
 
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -766,7 +768,8 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
           x: p.x,
           y: p.y + p.t * 0.4,
           angle: (fr() - 0.5) * 0.35,
-          size: 22 + fr() * 6,
+          // About 1.2x an average leaf, so a fig reads clearly among them (drawn over the leaves).
+          size: FIG_TO_LEAF * lerp(F.leafSizeMin, F.leafSizeMax, 0.4 + 0.3 * fr()),
           variant: pickVersion(art.figVariants ?? 1, br.layoutSeed, 0x6f160000 + j),
         });
       }
