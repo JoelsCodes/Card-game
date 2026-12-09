@@ -9,6 +9,7 @@
  * To add or remove a variant, edit the arrays below: nothing else changes.
  */
 import { useImage, type SkImage } from '@shopify/react-native-skia';
+import { PixelRatio, Platform } from 'react-native';
 import { REAL_ART } from './art.generated';
 
 const PLACEHOLDER = {
@@ -80,6 +81,16 @@ export const ART_METRICS = {
   grassAnchor: { x: 64, y: 124 },
 };
 
+/**
+ * How often each real leaf drawing is a path's main (or second) leaf, by version: the greens
+ * (leaf-1, leaf-2, leaf-5) most, olive leaf-4 now and then, teal leaf-3 rarely. Used only with the
+ * real leaves; missing entries count as 1.
+ */
+const REAL_LEAF_WEIGHTS = [4, 4, 0.6, 1.5, 4];
+
+/** Placeholder leaf clusters are drawn only alongside the placeholder leaves; with real leaves they'd clash. */
+export const SHOW_CLUSTERS = REAL_ART.clusters.some((c) => c != null) || !REAL_ART.leaves.length;
+
 export const ART_COUNTS = {
   segmentVariants: TREE_ART.segments.length,
   leafVariants: TREE_ART.leaves.length,
@@ -87,6 +98,7 @@ export const ART_COUNTS = {
   clusterVariants: TREE_ART.clusters.length,
   grassVariants: TREE_ART.grass.length,
   figVariants: TREE_ART.figs.length,
+  leafWeights: REAL_ART.leaves.length ? REAL_LEAF_WEIGHTS.slice(0, REAL_ART.leaves.length) : undefined,
 };
 
 export interface TreeImages {
@@ -101,16 +113,29 @@ export interface TreeImages {
   paper: SkImage | null;
 }
 
+/**
+ * The image file for this screen's density. Phones get it from React Native (name@2x.png or
+ * name@3x.png). On the web Skia always asks for the plain name (a 2x copy), so pick the @3x file
+ * there on 3x screens. Images without density versions (the placeholders) are left alone.
+ */
+function forScreen<T>(src: T): T | string {
+  if (Platform.OS !== 'web' || PixelRatio.get() <= 2) return src;
+  // The web build turns each image into { uri } and ships name@2x/@3x next to it (same hash).
+  const uri = (src as { uri?: unknown } | null)?.uri;
+  if (typeof uri !== 'string' || !uri.includes('/tree/art/')) return src; // placeholders have no @3x
+  return uri.replace(/\.png$/, '@3x.png');
+}
+
 /* eslint-disable react-hooks/rules-of-hooks -- fixed-length arrays, same order every render */
 export function useTreeImages(): TreeImages {
   return {
     trunk: TREE_ART.trunkStages.map((src) => useImage(src)),
     segments: TREE_ART.segments.map((src) => useImage(src)),
     tip: useImage(TREE_ART.tip),
-    leaves: TREE_ART.leaves.map((src) => useImage(src)),
+    leaves: TREE_ART.leaves.map((src) => useImage(forScreen(src))),
     clusters: TREE_ART.clusters.map((src) => useImage(src)),
-    grass: TREE_ART.grass.map((src) => useImage(src)),
-    figs: TREE_ART.figs.map((src) => useImage(src)),
+    grass: TREE_ART.grass.map((src) => useImage(forScreen(src))),
+    figs: TREE_ART.figs.map((src) => useImage(forScreen(src))),
     ground: useImage(TREE_ART.ground),
     paper: useImage(TREE_ART.paper),
   };

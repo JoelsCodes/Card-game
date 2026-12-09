@@ -27,6 +27,26 @@ export function rng(seed: number): () => number {
  * leaf's place on it). Draws nothing from any rng, so it never shifts a layout.
  */
 export function pickVersion(count: number, ...parts: number[]): number {
+  return 1 + (hashParts(parts) % Math.max(1, count));
+}
+
+/**
+ * Like pickVersion, but version i (1-based) is picked with chance weights[i-1] / sum. Versions
+ * listed in `skip` are never picked. Draws nothing from any rng.
+ */
+export function pickWeighted(weights: number[], skip: number[], ...parts: number[]): number {
+  const w = weights.map((x, i) => (skip.includes(i + 1) ? 0 : Math.max(0, x)));
+  const total = w.reduce((a, b) => a + b, 0);
+  if (!(total > 0)) return pickVersion(weights.length, ...parts);
+  let u = (hashParts(parts) / 4294967296) * total;
+  for (let i = 0; i < w.length; i++) {
+    if (u < w[i]) return i + 1;
+    u -= w[i];
+  }
+  return w.length - [...w].reverse().findIndex((x) => x > 0);
+}
+
+function hashParts(parts: number[]): number {
   let h = 0x811c9dc5;
   for (const p of parts) {
     h ^= p >>> 0;
@@ -35,7 +55,7 @@ export function pickVersion(count: number, ...parts: number[]): number {
   }
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
   h ^= h >>> 16;
-  return 1 + ((h >>> 0) % Math.max(1, count));
+  return h >>> 0;
 }
 
 /** Random values for a fresh segment (used when the server does not pick them). */

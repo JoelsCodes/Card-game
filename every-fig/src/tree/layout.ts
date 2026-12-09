@@ -25,7 +25,7 @@
 import { GROWTH, type GrowthConfig } from '../config/growth';
 import type { Branch, EntrySegment, Limb } from '../types';
 import { isMainLimb } from './placement';
-import { hashString, pickVersion, rng } from './random';
+import { hashString, pickVersion, pickWeighted, rng } from './random';
 
 /** One point along a curved piece of wood. */
 export interface SpinePoint {
@@ -136,7 +136,12 @@ export interface ArtCounts {
   grassVariants: number;
   /** Fig drawings (1 if left out). */
   figVariants?: number;
+  /** How often each leaf drawing is picked as a path's main or second leaf (by version; equal if left out). */
+  leafWeights?: number[];
 }
+
+/** Out of 100 leaves on a path, about this many use its second drawing; the rest use its main one. */
+const SECOND_LEAF_SHARE = 18;
 
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -611,9 +616,18 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
    * A clump of leaves at a point on the wood: a few leaves whose stems sit at the wood's edges and
    * fan outward, away from the wood, so the branch itself stays visible through the clump.
    */
-  // Which leaf drawing each leaf uses comes from the path's stored seed and the leaf's place on
-  // the path (`key`), so a tree always looks the same and a time lapse replays it exactly.
+  // Each path has one main leaf drawing and an occasional second one, both picked from its stored
+  // seed (weighted by art.leafWeights); which of the two a leaf uses comes from the seed and the
+  // leaf's place on the path (`key`). So a tree always looks the same, a time lapse replays it
+  // exactly, and none of it draws from an rng (the layout never shifts).
+  const leafWeights = Array.from({ length: art.leafVariants }, (_, i) => art.leafWeights?.[i] ?? 1);
+  const leafPair = (seed: number): [number, number] => {
+    const main = pickWeighted(leafWeights, [], seed, 0x1eaf0001);
+    const second = art.leafVariants > 1 ? pickWeighted(leafWeights, [main], seed, 0x1eaf0002) : main;
+    return [main, second];
+  };
   const clump = (p: SpinePoint, r: () => number, scale: number, seed: number, key: number) => {
+    const [mainLeaf, secondLeaf] = leafPair(seed);
     const n = F.leavesPerClump[0] + Math.floor(r() * (F.leavesPerClump[1] - F.leavesPerClump[0] + 1));
     for (let j = 0; j < n; j++) {
       const sideOf = j % 2 ? -1 : 1;
@@ -623,7 +637,7 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
         y: p.y + Math.sin(p.h) * along + Math.cos(p.h) * sideOf * p.t * 0.45,
         angle: p.h + sideOf * (0.55 + r() * 0.85),
         size: lerp(F.leafSizeMin, F.leafSizeMax, r()) * scale,
-        variant: pickVersion(art.leafVariants, seed, key, j),
+        variant: pickVersion(100, seed, key, j) <= SECOND_LEAF_SHARE ? secondLeaf : mainLeaf,
       });
       r(); // the draw that used to pick the drawing: kept so every later draw (and the layout) is unchanged
     }

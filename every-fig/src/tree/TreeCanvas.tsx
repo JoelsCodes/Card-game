@@ -9,7 +9,11 @@
  */
 import {
   Atlas,
+  BlurMask,
   Canvas,
+  FilterMode,
+  MipmapMode,
+  RoundedRect,
   Group,
   Image,
   ImageShader,
@@ -42,7 +46,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { GROWTH } from '../config/growth';
 import type { Branch, EntrySegment, Limb } from '../types';
 import { colors, fonts } from '../theme';
-import { ART_COUNTS, ART_METRICS, useTreeImages, type TreeImages } from './art';
+import { ART_COUNTS, ART_METRICS, SHOW_CLUSTERS, useTreeImages, type TreeImages } from './art';
 import { labelAt, placeLabels, woodDots, type PlacedLabel } from './labels';
 import { hitTestBranch, layoutTree, type SpinePoint, type SpriteGeom, type Strip, type TreeLayout } from './layout';
 
@@ -60,6 +64,11 @@ interface Props {
 }
 
 const LABEL_SIZE = 16;
+/**
+ * Leaves, figs and grass are drawn much smaller than their images: sample them smoothly, through
+ * mipmaps, so they don't sparkle or look speckled when scaled down.
+ */
+const SMOOTH = { filter: FilterMode.Linear, mipmap: MipmapMode.Linear };
 const LABEL_FONT = require('@expo-google-fonts/eb-garamond/400Regular_Italic/EBGaramond_400Regular_Italic.ttf');
 
 export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bottomInset = 0, topInset = 110 }: Props) {
@@ -512,8 +521,8 @@ const TreeDrawing = memo(function TreeDrawing({
   return (
     <Group>
       {/* Loose leaf clusters behind the wood. The branches stay in front, first and foremost. */}
-      <Group opacity={GROWTH.foliage.clusterOpacity}>
-        {clusterBatches.map((b, i) => b && <Atlas key={`c${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
+      <Group opacity={SHOW_CLUSTERS ? GROWTH.foliage.clusterOpacity : 0}>
+        {clusterBatches.map((b, i) => b && <Atlas key={`c${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />)}
       </Group>
       {images.ground && (
 <Image image={images.ground} x={-g.width / 2} y={-g.height * ART_METRICS.groundHorizon} width={g.width} height={g.height} fit="fill" />
@@ -526,9 +535,9 @@ const TreeDrawing = memo(function TreeDrawing({
       ))}
       {trunkMesh && trunkImg && <WoodMesh mesh={trunkMesh} image={trunkImg} />}
       {leadTip && images.tip && <WoodMesh mesh={leadTip} image={images.tip} />}
-      {grassBatches.map((b, i) => b && <Atlas key={`g${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
-      {leafBatches.map((b, i) => b && <Atlas key={`l${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
-      {figBatches.map((b, i) => b && <Atlas key={`f${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} />)}
+      {grassBatches.map((b, i) => b && <Atlas key={`g${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />)}
+      {leafBatches.map((b, i) => b && <Atlas key={`l${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />)}
+      {figBatches.map((b, i) => b && <Atlas key={`f${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />)}
     </Group>
   );
 });
@@ -540,8 +549,13 @@ function Label({ label, font, scale }: { label: PlacedLabel; font: SkFont; scale
     { translateY: label.ay },
     { scale: 1 / scale.value },
   ]);
+  // A soft paper-coloured backing keeps the name readable over leaves.
+  const w = font.getTextWidth(label.text);
   return (
     <Group transform={transform}>
+      <RoundedRect x={label.dx - 7} y={label.dy - LABEL_SIZE * 0.92} width={w + 14} height={LABEL_SIZE * 1.3} r={8} color="rgba(251,248,241,0.93)">
+        <BlurMask blur={2} style="normal" />
+      </RoundedRect>
       <SkText x={label.dx} y={label.dy} text={label.text} font={font} color="#3e3024" />
     </Group>
   );

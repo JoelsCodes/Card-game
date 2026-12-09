@@ -544,3 +544,28 @@ test('time lapse: leaves keep their drawings as the path grows', () => {
   const tipLeaves = GROWTH.foliage.tipClumps * GROWTH.foliage.leavesPerClump[1];
   assert.ok(same >= a.length - tipLeaves && same > 10, `${same} of ${a.length} leaves unchanged`);
 });
+
+test('each path has one main leaf drawing and an occasional second, weighted toward the favourites', () => {
+  const weights = [4, 4, 0.6, 1.5, 4];
+  const art = { ...ART, leafVariants: 5, leafWeights: weights };
+  const segs = Array.from({ length: 10 }, (_, k) => seg(0, k));
+  const mains = [0, 0, 0, 0, 0];
+  for (let s = 0; s < 400; s++) {
+    const br = { ...branch(0), layoutSeed: 1000 + s * 7919 };
+    const l = layoutTree({ limbs: [], branches: [br], segments: segs }, art);
+    const counts = new Map<number, number>();
+    for (const leaf of l.leaves) counts.set(leaf.variant, (counts.get(leaf.variant) ?? 0) + 1);
+    assert.ok(counts.size <= 2, `a path uses at most two leaf drawings (got ${[...counts.keys()]})`);
+    const [main, n] = [...counts].sort((a, b) => b[1] - a[1])[0];
+    assert.ok(n >= l.leaves.length * 0.6, 'the main drawing carries most of the path');
+    mains[main - 1]++;
+    // Same seed, same drawings: the time lapse replays exactly.
+    assert.deepEqual(
+      layoutTree({ limbs: [], branches: [br], segments: segs }, art).leaves.map((x) => x.variant),
+      l.leaves.map((x) => x.variant),
+    );
+  }
+  const greens = mains[0] + mains[1] + mains[4];
+  assert.ok(greens > 400 * 0.7, `green leaves lead most paths (${mains})`);
+  assert.ok(mains[2] < 400 * 0.1, `teal leads few paths (${mains})`);
+});
