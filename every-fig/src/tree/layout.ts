@@ -178,8 +178,10 @@ export function trunkWidth(n: number, cfg: GrowthConfig = GROWTH): number {
  */
 export function drawnTrunkWidth(n: number, atSplit: number | null, cfg: GrowthConfig = GROWTH): number {
   if (atSplit === null) return trunkWidth(n, cfg);
+  const D = cfg.dome;
   const w = trunkWidth(atSplit, cfg);
-  return w + (cfg.trunk.maxWidth - w) * (1 - Math.exp(-Math.max(0, n - atSplit) / cfg.dome.widthTau));
+  const big = n > D.bigFrom ? D.bigExtra * (1 - Math.exp(-(n - D.bigFrom) / D.bigTau)) : 0;
+  return w + (cfg.trunk.maxWidth - w) * (1 - Math.exp(-Math.max(0, n - atSplit) / D.widthTau)) + big;
 }
 
 export function trunkStage(n: number, stages: number, cfg: GrowthConfig = GROWTH): number {
@@ -319,7 +321,7 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
   // splits into the crown's main limbs.
   // (Branch count when the trunk split: when the first path on a limb was made.)
   const atSplitN = split ? branches.indexOf(limbPaths[0]) + 1 : null;
-  const baseW = Math.min(T.maxWidth, drawnTrunkWidth(nAll, atSplitN, cfg));
+  const baseW = drawnTrunkWidth(nAll, atSplitN, cfg);
   const topW = split ? baseW * D.topFraction : Math.max(T.leaderTipWidth, baseW * T.crownFraction);
   const widthAt = (y: number) => lerp(baseW, topW, Math.pow(clamp(-y / H, 0, 1), T.taperCurve));
 

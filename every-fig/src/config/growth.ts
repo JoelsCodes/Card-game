@@ -102,6 +102,13 @@ export const GROWTH = {
      * so a young dome stands on a slim trunk and fills out as its crown does.
      */
     widthTau: 200,
+    /**
+     * Very large trees: past bigFrom paths the trunk keeps thickening, up to bigExtra beyond
+     * trunk.maxWidth (by e^(-paths past bigFrom / bigTau)), so it holds up a crown that keeps widening.
+     */
+    bigFrom: 600,
+    bigExtra: 260,
+    bigTau: 900,
     /** After the split the trunk's top is this fraction of its base width (it carries the crown). */
     topFraction: 0.55,
     limbsMin: 3,

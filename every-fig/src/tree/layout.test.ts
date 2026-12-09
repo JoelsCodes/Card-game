@@ -461,6 +461,10 @@ test('trunk width: quick while young, slowing, levelling off under the cap', () 
   // About half a 390-pt screen at the close-up scale.
   assert.ok(T.maxWidth * GROWTH.view.scale <= 390 * 0.52);
   for (const n of [12, 120, 300]) assert.ok(treeOf(n).trunk.baseWidth <= T.maxWidth + 1e-9);
+  // Very large trees keep thickening a little past the cap, to hold up their wide crown.
+  const big = treeOf(2000, 1).trunk.baseWidth;
+  assert.ok(big > T.maxWidth * 1.3 && big <= T.maxWidth + GROWTH.dome.bigExtra, `2000 paths: ${big.toFixed(0)}`);
+  assert.ok(treeOf(600, 1).trunk.baseWidth <= T.maxWidth, 'up to 600 paths, unchanged');
 });
 
 test('fewer leaves per branch as the tree grows', () => {
