@@ -194,6 +194,11 @@ export const GROWTH = {
     minScale: 0.03,
     maxScale: 1.8,
     /**
+     * "Whole tree" never zooms out further than this (leaves stay about 7 points on screen). A tree
+     * too big to fit at this scale opens with its ground just above the buttons and is panned.
+     */
+    wholeMinScale: 0.16,
+    /**
      * The tree is drawn at one fixed scale (tree points to screen points) at every size: leaves,
      * grass and roots stay the same size on screen and only the tree itself grows. The view opens
      * here; a big tree reaches past the screen and is panned (or pinched, or "whole tree").

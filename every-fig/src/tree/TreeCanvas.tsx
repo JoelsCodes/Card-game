@@ -13,7 +13,6 @@ import {
   Canvas,
   FilterMode,
   MipmapMode,
-  RoundedRect,
   Group,
   Image,
   ImageShader,
@@ -64,6 +63,10 @@ interface Props {
 }
 
 const LABEL_SIZE = 16;
+/** In the whole-tree view, the bottom of the tree stays this far above the safe area: clear of the buttons. */
+const WHOLE_BOTTOM_ROOM = 66;
+/** Path names stay this far inside the left and right screen edges (room for their outline too). */
+const LABEL_EDGE = 12;
 /**
  * Leaves, figs and grass are drawn much smaller than their images: sample them smoothly, through
  * mipmaps, so they don't sparkle or look speckled when scaled down.
@@ -102,6 +105,7 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
         selected,
         prefer: focus ? [focus.branchId] : [],
         pad: V.labelPadding,
+        edge: LABEL_EDGE,
       }),
     );
   }, [font, size, layout, dots, tx, ty, scale, selected, focus, bottomInset, topInset]);
@@ -120,15 +124,23 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
     () => ({ s: GROWTH.view.scale, x: size.w / 2, y: size.h - bottomInset - GROWTH.view.groundFromBottom }),
     [size, bottomInset],
   );
-  // The whole tree fitted on screen (never closer than the fixed scale).
+  // The whole tree as large as fits: its top leaves just below the header and the ground just
+  // above the bottom buttons. A crown too wide for that is scaled to the screen width instead
+  // (small margin) and centred vertically in the same space. A tree so big that it would shrink
+  // below wholeMinScale stays at that scale, ground just above the buttons, and is panned.
   const whole = useCallback(() => {
     const tb = layout.treeBounds;
-    const roomH = size.h - topInset - (bottomInset + 100);
-    const s = Math.max(
-      GROWTH.view.minScale,
-      Math.min(GROWTH.view.scale, (size.w - 32) / (tb.maxX - tb.minX), roomH / (tb.maxY - tb.minY)),
-    );
-    return { s, x: size.w / 2 - ((tb.minX + tb.maxX) / 2) * s, y: topInset + roomH / 2 - ((tb.minY + tb.maxY) / 2) * s };
+    const margin = 12;
+    const top = topInset + 16; // just clear of the paper fading in under the header
+    const bottom = size.h - bottomInset - WHOLE_BOTTOM_ROOM;
+    const byHeight = (bottom - top) / (tb.maxY - tb.minY);
+    const byWidth = (size.w - margin * 2) / (tb.maxX - tb.minX);
+    const fit = Math.min(GROWTH.view.maxScale, byHeight, byWidth);
+    const s = Math.max(GROWTH.view.wholeMinScale, fit);
+    const x = size.w / 2 - ((tb.minX + tb.maxX) / 2) * s;
+    const centred = byWidth < byHeight && s === fit;
+    const y = centred ? (top + bottom) / 2 - ((tb.minY + tb.maxY) / 2) * s : bottom - tb.maxY * s;
+    return { s, x, y };
   }, [layout, size, topInset, bottomInset]);
   const [wholeView, setWholeView] = useState(false);
   const glide = useCallback(
@@ -549,13 +561,13 @@ function Label({ label, font, scale }: { label: PlacedLabel; font: SkFont; scale
     { translateY: label.ay },
     { scale: 1 / scale.value },
   ]);
-  // A soft paper-coloured backing keeps the name readable over leaves.
-  const w = font.getTextWidth(label.text);
+  // A thin, slightly soft paper-coloured outline around the letters keeps the name readable over
+  // leaves and wood, with no patch behind it.
   return (
     <Group transform={transform}>
-      <RoundedRect x={label.dx - 7} y={label.dy - LABEL_SIZE * 0.92} width={w + 14} height={LABEL_SIZE * 1.3} r={8} color="rgba(251,248,241,0.93)">
-        <BlurMask blur={2} style="normal" />
-      </RoundedRect>
+      <SkText x={label.dx} y={label.dy} text={label.text} font={font} color={colors.paper} style="stroke" strokeWidth={5} strokeJoin="round">
+        <BlurMask blur={0.8} style="solid" />
+      </SkText>
       <SkText x={label.dx} y={label.dy} text={label.text} font={font} color="#3e3024" />
     </Group>
   );

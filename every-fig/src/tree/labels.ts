@@ -81,6 +81,8 @@ export interface LabelInput {
   /** Ids in priority order after the selected one (e.g. the newest growth first). Others follow by size. */
   prefer?: string[];
   pad?: number;
+  /** Labels stay at least this far inside the left and right screen edges (default: pad). */
+  edge?: number;
 }
 
 export const labelText = (title: string) => (title.length > 30 ? title.slice(0, 29).trimEnd() + '…' : title);
@@ -95,6 +97,7 @@ interface Rect {
 export function placeLabels(inp: LabelInput): PlacedLabel[] {
   const { layout, cam, view, fontSize: fs } = inp;
   const pad = inp.pad ?? 4;
+  const edge = inp.edge ?? pad;
   const CELL = 48;
   // Wood dots on screen, in a grid for quick lookups.
   const grid = new Map<string, WoodDot[]>();
@@ -122,7 +125,7 @@ export function placeLabels(inp: LabelInput): PlacedLabel[] {
         }
     return false;
   };
-  const onScreen = (b: Rect) => b.x0 >= pad && b.x1 <= view.w - pad && b.y0 >= view.top && b.y1 <= view.h - view.bottom;
+  const onScreen = (b: Rect) => b.x0 >= edge && b.x1 <= view.w - edge && b.y0 >= view.top && b.y1 <= view.h - view.bottom;
   const placed: Rect[] = [];
   const hitsLabel = (b: Rect) => placed.some((p) => b.x0 < p.x1 + pad && b.x1 > p.x0 - pad && b.y0 < p.y1 + pad && b.y1 > p.y0 - pad);
 
@@ -149,6 +152,9 @@ export function placeLabels(inp: LabelInput): PlacedLabel[] {
       [out1, fs + 8],
       [-w / 2, -14],
       [-w / 2, fs + 12],
+      // Near the screen edge: on the trunk side of the tip, so the name stays fully on screen.
+      [br.side > 0 ? -10 - w : 10, -10],
+      [br.side > 0 ? -10 - w : 10, fs + 8],
     ];
     const rectOf = ([dx, dy]: [number, number]): Rect => ({
       x0: ax + dx,
@@ -165,7 +171,7 @@ export function placeLabels(inp: LabelInput): PlacedLabel[] {
       pick = candidates.find((c) => onScreen(rectOf(c)));
       if (!pick) {
         const b = rectOf(candidates[0]);
-        const sx = Math.min(Math.max(b.x0, pad), view.w - pad - w) - b.x0;
+        const sx = Math.min(Math.max(b.x0, edge), view.w - edge - w) - b.x0;
         const sy = Math.min(Math.max(b.y0, view.top), view.h - view.bottom - (b.y1 - b.y0)) - b.y0;
         pick = [candidates[0][0] + sx, candidates[0][1] + sy];
       }
