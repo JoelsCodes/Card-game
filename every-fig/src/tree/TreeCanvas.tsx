@@ -11,6 +11,7 @@ import {
   Atlas,
   BlurMask,
   Canvas,
+  BlendMode,
   FilterMode,
   MipmapMode,
   Group,
@@ -18,14 +19,18 @@ import {
   ImageShader,
   LinearGradient,
   Mask,
+  Picture,
   Rect,
   vec,
   Skia,
+  TileMode,
+  VertexMode,
   Text as SkText,
   useFont,
   Vertices,
   type SkFont,
   type SkImage,
+  type SkPicture,
   type SkPoint,
   type SkRSXform,
   type SkRect,
@@ -47,6 +52,7 @@ import type { Branch, EntrySegment, Limb } from '../types';
 import { colors, fonts } from '../theme';
 import { ART_COUNTS, ART_METRICS, SHOW_CLUSTERS, useTreeImages, type TreeImages } from './art';
 import { labelAt, placeLabels, woodDots, type PlacedLabel } from './labels';
+import { hashString } from './random';
 import { hitTestBranch, layoutTree, type SpinePoint, type SpriteGeom, type Strip, type TreeLayout } from './layout';
 
 interface Props {
@@ -338,9 +344,117 @@ interface Mesh {
   vertices: SkPoint[];
   textures: SkPoint[];
   indices: number[];
+  /** Bark meshes only: a dark shade per vertex laid over the bark (edge shading). Recorded once, see barkPicture. */
+  shade?: string[];
+  /** Bark meshes only: the soft dark rim just outside the wood's edge (plain colored triangles). */
+  halo?: { vertices: SkPoint[]; colors: string[]; indices: number[] };
 }
 
 const newMesh = (): Mesh => ({ vertices: [], textures: [], indices: [] });
+const newBarkMesh = (): Mesh => ({ vertices: [], textures: [], indices: [], shade: [], halo: { vertices: [], colors: [], indices: [] } });
+
+// ---- Bark ---------------------------------------------------------------------------------
+// All wood is one seamless bark tile (art.ts), laid along each piece at a constant scale: the
+// tile's width runs along the wood, its height across, so the grain follows every curve and is
+// never stretched. The tile covers the wood's width once on thin wood, so thin branches get the
+// same bark in finer detail; on wide wood (the trunk) it repeats across, mirrored. Edge shading
+// comes from vertex colors, with the light from the upper left like the leaves.
+
+/** Across the wood, as multiples of the half width: one edge, the middle, the other edge. */
+const BARK_COLS = [-1, 0, 1];
+const LIGHT = { x: -0.5, y: -0.86 };
+/** Bark tile height across the wood, as a multiple of the wood's width (bigger = coarser bark). */
+const BARK_ACROSS = 1.05;
+const BARK_TILE_MIN = 5; // world units the tile covers across the thinnest twig
+const BARK_TILE_MAX = 130; // ... and across the widest wood before it repeats
+const TIP_TAPER = 0.94; // how much of its width a branch tip loses by its point
+const BARK_BACK = 0.8; // branches start this many widths back, hidden under the wood they sprout from
+const RIM = 0.12; // the soft ink rim reaches this many half widths beyond the edge
+const EDGE_SHADE = { lit: 0.3, dark: 0.62 }; // darkness at the wood's edge on the lit and the shadow side
+const RIM_ALPHA = { lit: 0.4, dark: 0.55 };
+
+const shadeCache = new Map<number, string>();
+/** A dark brown laid over the bark with opacity `a` (few distinct values, so cached). */
+function shade(a: number): string {
+  const key = Math.round(a * 50);
+  let c = shadeCache.get(key);
+  if (!c) {
+    c = `rgba(46,26,14,${key / 50})`;
+    shadeCache.set(key, c);
+  }
+  return c;
+}
+
+/** Where along the bark tile (px) a branch's wood starts, so neighbouring branches do not repeat each other. */
+const barkPhase = (id: string, W: number) => (hashString(id) % 1024) * (W / 1024);
+
+/**
+ * Adds a piece of wood made of bark. Continues the grain from `u0` (px along the tile) and returns
+ * where it ends, so consecutive pieces of one branch run on without a break. `taper` narrows the
+ * wood to a point (branch tips); `back` first extends the piece backwards so its flat start is
+ * hidden under the wood it grows from.
+ */
+function addBark(mesh: Mesh, pts: SpinePoint[], img: SkImage, u0: number, opts: { taper?: boolean; back?: boolean } = {}): number {
+  if (pts.length < 2 || !mesh.shade || !mesh.halo) return u0;
+  const W = img.width();
+  const H = img.height();
+  let P = pts;
+  if (opts.back) {
+    const a = pts[0];
+    const k = a.t * BARK_BACK;
+    P = [{ x: a.x - Math.cos(a.h) * k, y: a.y - Math.sin(a.h) * k, t: a.t, h: a.h }, ...pts];
+  }
+  let total = 0;
+  const along = [0];
+  for (let j = 1; j < P.length; j++) {
+    total += Math.hypot(P[j].x - P[j - 1].x, P[j].y - P[j - 1].y);
+    along.push(total);
+  }
+  const base = mesh.vertices.length;
+  const hb = mesh.halo.vertices.length;
+  let u = u0;
+  let prevTile = 0;
+  P.forEach((p, j) => {
+    const f = total > 0 ? along[j] / total : 0;
+    const w = p.t * (opts.taper ? 1 - TIP_TAPER * Math.pow(f, 1.15) : 1);
+    const half = Math.max(0.2, w / 2);
+    const tile = Math.min(BARK_TILE_MAX, Math.max(BARK_TILE_MIN, w * BARK_ACROSS));
+    if (j > 0) u += ((along[j] - along[j - 1]) * H) / ((tile + prevTile) / 2);
+    prevTile = tile;
+    const nx = Math.sin(p.h);
+    const ny = -Math.cos(p.h);
+    // The edge facing the light (up and to the left) is lighter.
+    const d = nx * LIGHT.x + ny * LIGHT.y; // > 0: the + side faces the light
+    const lit = (d + 1) / 2;
+    const edgePlus = EDGE_SHADE.dark + (EDGE_SHADE.lit - EDGE_SHADE.dark) * lit;
+    const edgeMinus = EDGE_SHADE.dark + (EDGE_SHADE.lit - EDGE_SHADE.dark) * (1 - lit);
+    const kv = H / tile; // texture px per world unit across
+    for (const c of BARK_COLS) {
+      mesh.vertices.push({ x: p.x + nx * half * c, y: p.y + ny * half * c });
+      mesh.textures.push({ x: u, y: H / 2 + half * c * kv });
+      mesh.shade!.push(shade(c === 0 ? 0 : c > 0 ? edgePlus : edgeMinus));
+    }
+    const rimPlus = RIM_ALPHA.dark + (RIM_ALPHA.lit - RIM_ALPHA.dark) * lit;
+    const rimMinus = RIM_ALPHA.dark + (RIM_ALPHA.lit - RIM_ALPHA.dark) * (1 - lit);
+    const rim = half * (1 + RIM) + 0.6;
+    mesh.halo!.vertices.push(
+      { x: p.x - nx * rim, y: p.y - ny * rim },
+      { x: p.x - nx * half, y: p.y - ny * half },
+      { x: p.x + nx * half, y: p.y + ny * half },
+      { x: p.x + nx * rim, y: p.y + ny * rim },
+    );
+    mesh.halo!.colors.push(shade(0), shade(rimMinus), shade(rimPlus), shade(0));
+  });
+  const n = BARK_COLS.length;
+  for (let j = 0; j < P.length - 1; j++) {
+    const i = base + j * n;
+    for (let c = 0; c < n - 1; c++) mesh.indices.push(i + c, i + c + 1, i + n + c, i + c + 1, i + n + c + 1, i + n + c);
+    const h = hb + j * 4;
+    // The two rim bands (outer-left and outer-right); the wood itself is covered by the bark.
+    mesh.halo!.indices.push(h, h + 1, h + 4, h + 1, h + 5, h + 4, h + 2, h + 3, h + 6, h + 3, h + 7, h + 6);
+  }
+  return u;
+}
 
 /**
  * Adds a strip of wood: the image's length runs along `pts`, its height across.
@@ -383,6 +497,7 @@ function addStrip(mesh: Mesh, pts: SpinePoint[], img: SkImage, halfWidth: (p: Sp
 /** One draw call: a mesh textured with an image. */
 function WoodMesh({ mesh, image }: { mesh: Mesh; image: SkImage }) {
   if (!mesh.indices.length) return null;
+  if (mesh.shade) return <Picture picture={barkPicture(mesh, image)} />;
   return (
     <Group>
       <Vertices vertices={mesh.vertices} textures={mesh.textures} indices={mesh.indices} mode="triangles">
@@ -390,6 +505,52 @@ function WoodMesh({ mesh, image }: { mesh: Mesh; image: SkImage }) {
       </Vertices>
     </Group>
   );
+}
+
+const barkPictures = new WeakMap<Mesh, SkPicture>();
+const colorCache = new Map<string, ReturnType<typeof Skia.Color>>();
+const skColor = (c: string) => {
+  let v = colorCache.get(c);
+  if (!v) colorCache.set(c, (v = Skia.Color(c)));
+  return v;
+};
+
+/**
+ * A bark mesh recorded once as a picture: the tile with edge shading laid over it, then a soft ink
+ * rim just outside the edge. Playing a picture back is cheap; building the vertices and parsing
+ * their colors on every frame of a pan, for a big tree, was not.
+ */
+function barkPicture(mesh: Mesh, image: SkImage): SkPicture {
+  let pic = barkPictures.get(mesh);
+  if (pic) return pic;
+  const halo = mesh.halo!;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const v of halo.vertices) {
+    if (v.x < x0) x0 = v.x;
+    if (v.y < y0) y0 = v.y;
+    if (v.x > x1) x1 = v.x;
+    if (v.y > y1) y1 = v.y;
+  }
+  const rec = Skia.PictureRecorder();
+  const canvas = rec.beginRecording(Skia.XYWHRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4));
+  // DstOver puts the vertex colors over the shader (the shader is the source here).
+  const paint = Skia.Paint();
+  paint.setShader(image.makeShaderOptions(TileMode.Repeat, TileMode.Mirror, FilterMode.Linear, MipmapMode.Linear));
+  canvas.drawVertices(
+    Skia.MakeVertices(VertexMode.Triangles, mesh.vertices, mesh.textures, mesh.shade!.map(skColor), mesh.indices),
+    BlendMode.DstOver,
+    paint,
+  );
+  const rim = Skia.Paint();
+  rim.setColor(Skia.Color('transparent'));
+  canvas.drawVertices(
+    Skia.MakeVertices(VertexMode.Triangles, halo.vertices, undefined, halo.colors.map(skColor), halo.indices),
+    BlendMode.DstOver,
+    rim,
+  );
+  pic = rec.finishRecordingAsPicture();
+  barkPictures.set(mesh, pic);
+  return pic;
 }
 
 /** One atlas draw per image for many small sprites (leaves, figs, washes). */
@@ -406,6 +567,22 @@ function sprites(items: SpriteGeom[], img: SkImage, anchor: { x: number; y: numb
     transforms.push(Skia.RSXformFromRadians(s.size / w, s.angle + angleOffset, s.x, s.y, ax, ay));
   }
   return { sprites, transforms };
+}
+
+/**
+ * Skia draws a mesh with 16-bit indices, so no mesh may reach 65,536 vertices (a big tree's wood at
+ * one depth would; its triangles then tangle and drawing stalls). Start a new mesh well before that.
+ */
+const MESH_CAP = 30000;
+function meshFor(by: Map<SkImage, Mesh[]>, img: SkImage, bark: boolean): Mesh {
+  const list = by.get(img) ?? [];
+  by.set(img, list);
+  let m = list[list.length - 1];
+  if (!m || m.vertices.length > MESH_CAP) {
+    m = bark ? newBarkMesh() : newMesh();
+    list.push(m);
+  }
+  return m;
 }
 
 function byVariant(items: SpriteGeom[], n: number): SpriteGeom[][] {
@@ -426,63 +603,85 @@ const TreeDrawing = memo(function TreeDrawing({
   const wood = (p: SpinePoint) => p.t / ART_METRICS.woodFraction / 2;
 
   // Wood meshes, batched per (depth, image). Deepest forks first so each tucks behind its parent.
+  const bark = images.bark;
+  // Until the bark loads there is no wood (no flash of placeholder wood); if it cannot load, the placeholders.
+  const woodWait = !bark && !images.barkFailed;
   const woodLayers = useMemo(() => {
     const layers: { key: string; image: SkImage; mesh: Mesh }[] = [];
     const depths = [...new Set(layout.branches.map((b) => b.depth))].sort((a, b) => b - a);
-    for (const d of depths) {
-      const byImg = new Map<SkImage, Mesh>();
-      const add = (img: SkImage | null, s: Strip) => {
-        if (!img) return;
-        const m = byImg.get(img) ?? newMesh();
-        byImg.set(img, m);
+    for (const d of woodWait ? [] : depths) {
+      const byImg = new Map<SkImage, Mesh[]>();
+      // Bark: one continuous grain per branch (u), starting hidden under its parent wood.
+      const add = (img: SkImage | null, s: Strip, u = 0, first = false): number => {
+        if (!img) return u;
+        const m = meshFor(byImg, img, !!bark);
+        if (bark) return addBark(m, s.points, img, u, { taper: s.kind === 'tip', back: first });
         addStrip(m, s.points, img, wood, s.flip);
+        return u;
       };
       for (const br of layout.branches) {
         if (br.depth !== d) continue;
-        for (const s of br.segments) add(images.segments[s.variant - 1], s);
-        if (br.tip) add(images.tip, br.tip);
+        let u = bark ? barkPhase(br.id, bark.width()) : 0;
+        br.segments.forEach((s, i) => {
+          u = add(bark ?? images.segments[s.variant - 1], s, u, i === 0);
+        });
+        if (br.tip) add(bark ?? images.tip, br.tip, u);
       }
       let i = 0;
-      for (const [image, mesh] of byImg) layers.push({ key: `d${d}-${i++}`, image, mesh });
+      for (const [image, list] of byImg) for (const mesh of list) layers.push({ key: `d${d}-${i++}`, image, mesh });
     }
     // Limbs over the branches that sprout from them: side limbs, then main limbs over those (and
     // all under the trunk). The lead main limb is drawn with the trunk.
     for (const main of [false, true]) {
-      const limbImg = new Map<SkImage, Mesh>();
-      const addLimb = (img: SkImage | null, s: Strip) => {
-        if (!img) return;
-        const m = limbImg.get(img) ?? newMesh();
-        limbImg.set(img, m);
+      const limbImg = new Map<SkImage, Mesh[]>();
+      const addLimb = (img: SkImage | null, s: Strip, u = 0, first = false): number => {
+        if (!img) return u;
+        const m = meshFor(limbImg, img, !!bark);
+        if (bark) return addBark(m, s.points, img, u, { taper: s.kind === 'tip', back: first });
         addStrip(m, s.points, img, wood, s.flip);
+        return u;
       };
-      for (const l of layout.limbs) {
+      for (const l of woodWait ? [] : layout.limbs) {
         if (l.main !== main || (main && l.id === layout.trunk.lead)) continue;
-        for (const s of l.pieces) addLimb(images.segments[s.variant - 1], s);
-        if (l.tip) addLimb(images.tip, l.tip);
+        let u = bark ? barkPhase(l.id, bark.width()) : 0;
+        l.pieces.forEach((s, i) => {
+          u = addLimb(bark ?? images.segments[s.variant - 1], s, u, i === 0);
+        });
+        if (l.tip) addLimb(bark ?? images.tip, l.tip, u);
       }
       let k = 0;
-      for (const [image, mesh] of limbImg) layers.push({ key: `limb-${main ? 'm' : 's'}${k++}`, image, mesh });
+      for (const [image, list] of limbImg) for (const mesh of list) layers.push({ key: `limb-${main ? 'm' : 's'}${k++}`, image, mesh });
     }
+    // Record every layer's picture now, not on first draw (which stalled a pan).
+    if (bark) for (const l of layers) if (l.mesh.indices.length) barkPicture(l.mesh, l.image);
     return layers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layout, images.segments, images.tip]);
+  }, [layout, bark, woodWait, bark ? null : images.segments, bark ? null : images.tip]);
 
   const roots = useMemo(() => {
     const byImg = new Map<SkImage, Mesh>();
-    for (const r of trunk.roots) {
-      const img = images.segments[r.variant - 1];
+    for (const r of woodWait ? [] : trunk.roots) {
+      const img = bark ?? images.segments[r.variant - 1];
       if (!img) continue;
-      const m = byImg.get(img) ?? newMesh();
+      const m = byImg.get(img) ?? (bark ? newBarkMesh() : newMesh());
       byImg.set(img, m);
-      addStrip(m, r.points, img, wood, r.flip);
+      if (bark) addBark(m, r.points, img, barkPhase(`root${r.variant}${r.points[0].x}`, bark.width()), { back: true });
+      else addStrip(m, r.points, img, wood, r.flip);
     }
     return [...byImg];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trunk, images.segments]);
+  }, [trunk, bark, woodWait, bark ? null : images.segments]);
 
-  const trunkImg = images.trunk[trunk.stage - 1];
+  const trunkImg = bark ?? (woodWait ? null : images.trunk[trunk.stage - 1]);
   const trunkMesh = useMemo(() => {
     if (!trunkImg) return null;
+    if (bark) {
+      // The trunk carries straight on into its lead limb, in one piece of bark.
+      const lead = layout.limbs.find((l) => l.main && l.id === trunk.lead);
+      const m = newBarkMesh();
+      addBark(m, lead ? [...trunk.spine, ...lead.spine.slice(1)] : trunk.spine, bark, barkPhase('trunk', bark.width()));
+      return m;
+    }
     const m = newMesh();
     // The image's own trunk narrows from base to top; scale each row so the wood is exactly the
     // trunk's width there, tapering into the limbs and on to a fine tip.
@@ -493,17 +692,23 @@ const TreeDrawing = memo(function TreeDrawing({
     const path = lead ? [...trunk.spine, ...lead.spine.slice(1)] : trunk.spine;
     addStrip(m, path, trunkImg, (p, f) => p.t / frac(f) / 2, false, true);
     return m;
-  }, [trunk, trunkImg, layout.limbs]);
+  }, [trunk, trunkImg, layout.limbs, bark]);
 
   // The lead limb's fine tip, over the trunk.
   const leadTip = useMemo(() => {
     const lead = layout.limbs.find((l) => l.main && l.id === trunk.lead);
-    if (!lead?.tip || !images.tip) return null;
+    const tipImg = bark ?? images.tip;
+    if (!lead?.tip || !tipImg || woodWait) return null;
+    if (bark) {
+      const m = newBarkMesh();
+      addBark(m, lead.tip.points, bark, barkPhase('trunk', bark.width()), { taper: true });
+      return m;
+    }
     const m = newMesh();
-    addStrip(m, lead.tip.points, images.tip, wood, lead.tip.flip);
+    addStrip(m, lead.tip.points, tipImg, wood, lead.tip.flip);
     return m;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layout.limbs, trunk, images.tip]);
+  }, [layout.limbs, trunk, bark, woodWait, bark ? null : images.tip]);
 
   const grassBatches = useMemo(
     () =>
@@ -559,7 +764,7 @@ const TreeDrawing = memo(function TreeDrawing({
         <WoodMesh key={l.key} mesh={l.mesh} image={l.image} />
       ))}
       {trunkMesh && trunkImg && <WoodMesh mesh={trunkMesh} image={trunkImg} />}
-      {leadTip && images.tip && <WoodMesh mesh={leadTip} image={images.tip} />}
+      {leadTip && (bark ?? images.tip) && <WoodMesh mesh={leadTip} image={(bark ?? images.tip)!} />}
       {grassBatches.map((b, i) => b && <Atlas key={`g${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />)}
       {leafBatches.map((b, i) => b && <Atlas key={`l${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />)}
       {figBatches.map((b, i) => b && <Atlas key={`f${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />)}

@@ -8,6 +8,7 @@
  * smooth curves, so straight hand-drawn pieces become organic branches.
  * To add or remove a variant, edit the arrays below: nothing else changes.
  */
+import { useState } from 'react';
 import { useImage, type SkImage } from '@shopify/react-native-skia';
 import { PixelRatio, Platform } from 'react-native';
 import { REAL_ART } from './art.generated';
@@ -56,6 +57,8 @@ export const TREE_ART = {
   trunkStages: PLACEHOLDER.trunkStages.map((p, i) => REAL_ART.trunkStages[i] ?? p),
   segments: PLACEHOLDER.segments.map((p, i) => REAL_ART.segments[i] ?? p),
   tip: REAL_ART.tip ?? PLACEHOLDER.tip,
+  /** Seamless bark the wood is drawn from; null = draw the placeholder wood pieces above. */
+  bark: REAL_ART.bark,
   leaves: REAL_ART.leaves.length ? REAL_ART.leaves : PLACEHOLDER.leaves,
   clusters: PLACEHOLDER.clusters.map((p, i) => REAL_ART.clusters[i] ?? p),
   grass: PLACEHOLDER.grass.map((p, i) => REAL_ART.grass[i] ?? p),
@@ -105,6 +108,10 @@ export interface TreeImages {
   trunk: (SkImage | null)[];
   segments: (SkImage | null)[];
   tip: SkImage | null;
+  /** The bark tile, or null while it loads or if it failed (see barkFailed). */
+  bark: SkImage | null;
+  /** True when there is no bark art, or it failed to load: the placeholder wood is drawn instead. */
+  barkFailed: boolean;
   leaves: (SkImage | null)[];
   clusters: (SkImage | null)[];
   grass: (SkImage | null)[];
@@ -128,10 +135,14 @@ function forScreen<T>(src: T): T | string {
 
 /* eslint-disable react-hooks/rules-of-hooks -- fixed-length arrays, same order every render */
 export function useTreeImages(): TreeImages {
+  const [barkError, setBarkError] = useState(false);
+  const bark = useImage(TREE_ART.bark, () => setBarkError(true));
   return {
     trunk: TREE_ART.trunkStages.map((src) => useImage(src)),
     segments: TREE_ART.segments.map((src) => useImage(src)),
     tip: useImage(TREE_ART.tip),
+    bark,
+    barkFailed: !TREE_ART.bark || barkError,
     leaves: TREE_ART.leaves.map((src) => useImage(forScreen(src))),
     clusters: TREE_ART.clusters.map((src) => useImage(src)),
     grass: TREE_ART.grass.map((src) => useImage(forScreen(src))),

@@ -5,6 +5,8 @@ export const REAL_ART: {
   trunkStages: (number | null)[];
   segments: (number | null)[];
   tip: number | null;
+  /** Seamless bark texture: the wood (trunk, branches, tips, roots) is drawn from it. */
+  bark: number | null;
   leaves: number[];
   figs: number[];
   clusters: (number | null)[];
@@ -15,6 +17,7 @@ export const REAL_ART: {
   trunkStages: [null, null, null, null, null],
   segments: [null, null, null, null, null, null],
   tip: null,
+  bark: require('../../assets/tree/art/bark_tile.png'),
   leaves: [require('../../assets/tree/art/leaf_1.png'), require('../../assets/tree/art/leaf_2.png'), require('../../assets/tree/art/leaf_3.png'), require('../../assets/tree/art/leaf_4.png'), require('../../assets/tree/art/leaf_5.png')],
   figs: [require('../../assets/tree/art/fig_1.png'), require('../../assets/tree/art/fig_2.png'), require('../../assets/tree/art/fig_3.png'), require('../../assets/tree/art/fig_4.png'), require('../../assets/tree/art/fig_5.png')],
   clusters: [null, null, null],

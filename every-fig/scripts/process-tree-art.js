@@ -29,6 +29,7 @@
 const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
+const { makeBarkTile } = require('./bark-tile');
 
 const ROOT = path.join(__dirname, '..');
 const RAW = path.join(ROOT, 'assets', 'tree', 'raw');
@@ -74,9 +75,10 @@ const OUTLINE = 0.5;
 const CUT_AT_INK = ['fig-2', 'fig-4', 'fig-5'];
 const INK = 90; // a pixel is ink when all its channels are below this (and it is mostly opaque)
 
-const NOTES = {
-  bark: 'the wood is drawn from whole pieces with their ink outline (trunk-1..5, branch-1..6, branch-tip), not from a bark texture',
-};
+const NOTES = {};
+
+/** raw/bark.png is not a piece to bend: it is cut into a seamless bark tile (scripts/bark-tile.js). */
+const BARK_RAW = /^bark$/;
 
 function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -418,6 +420,8 @@ export const REAL_ART: {
   trunkStages: (number | null)[];
   segments: (number | null)[];
   tip: number | null;
+  /** Seamless bark texture: the wood (trunk, branches, tips, roots) is drawn from it. */
+  bark: number | null;
   leaves: number[];
   figs: number[];
   clusters: (number | null)[];
@@ -428,6 +432,7 @@ export const REAL_ART: {
   trunkStages: ${list('trunkStages')},
   segments: ${list('segments')},
   tip: ${one('tip')},
+  bark: ${one('bark')},
   leaves: ${list('leaves')},
   figs: ${list('figs')},
   clusters: ${list('clusters')},
@@ -453,6 +458,14 @@ async function main() {
     const key = path.basename(f, path.extname(f)).toLowerCase().replace(/_/g, '-').replace(/\s+/g, '');
     if (!EXTS.includes(ext)) {
       warnings.push(`${f}: not an image this script reads (${EXTS.join(', ')}), skipped`);
+      continue;
+    }
+    if (BARK_RAW.test(key)) {
+      const tile = await makeBarkTile(path.join(RAW, f));
+      const png = await sharp(tile.data, { raw: { width: tile.width, height: tile.height, channels: 4 } }).png().toBuffer();
+      fs.writeFileSync(path.join(OUT, 'bark_tile.png'), png);
+      (real.bark ??= []).push({ n: 1, name: 'bark_tile' });
+      console.log(`  ${f.padEnd(18)} -> art/bark_tile.png (${tile.width}x${tile.height}, seamless)`);
       continue;
     }
     let match = null;
