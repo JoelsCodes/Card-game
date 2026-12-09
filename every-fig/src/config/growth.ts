@@ -274,6 +274,13 @@ export const GROWTH = {
     densityFrom: 20,
     densityPerDoubling: 0.18,
     densityMin: 0.4,
+    /**
+     * On large trees, every leaf is also kept or dropped on its own (by its path's seed and its place
+     * on the path) so that this share of them goes, spread evenly, letting a little wood show through
+     * the crown. It phases in from densityFrom paths and is complete at thinFullAt paths.
+     */
+    thinShare: 0.25,
+    thinFullAt: 160,
   },
 
   ground: {

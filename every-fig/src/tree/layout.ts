@@ -376,6 +376,10 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
   };
   /** Whether a leaf clump (or cluster) shows at this tree size: by its own hash, see `density`. */
   const shows = (seed: number, key: number) => pickVersion(1000, seed, 0xde45, key) <= density * 1000;
+  // Large trees also drop an even share of single leaves (see foliage.thinShare), each by its own
+  // seed and place, so a leaf never flickers and a time lapse replays exactly.
+  const thinShare = F.thinShare * clamp(Math.log2(Math.max(1, nAll / F.densityFrom)) / Math.log2(F.thinFullAt / F.densityFrom), 0, 1);
+  const thinned = (seed: number, key: number, j: number) => thinShare > 0 && pickVersion(1000, seed, 0x7417 ^ key, j) <= thinShare * 1000;
   const clump = (p: SpinePoint, r: () => number, scale: number, seed: number, key: number, always = false) => {
     const [mainLeaf, secondLeaf] = leafPair(seed);
     const show = always || shows(seed, key);
@@ -390,7 +394,7 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
         size: lerp(F.leafSizeMin, F.leafSizeMax, r()) * scale,
         variant: pickVersion(100, seed, key, j) <= SECOND_LEAF_SHARE ? secondLeaf : mainLeaf,
       };
-      if (show) leaves.push(leaf);
+      if (show && ((always && j === 0) || !thinned(seed, key, j))) leaves.push(leaf);
       r(); // the draw that used to pick the drawing: kept so every later draw (and the layout) is unchanged
     }
   };
