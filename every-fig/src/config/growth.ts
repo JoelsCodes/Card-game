@@ -302,13 +302,13 @@ export const GROWTH = {
 
   view: {
     /** Smallest and largest zoom. */
-    minScale: 0.03,
+    minScale: 0.012,
     maxScale: 1.8,
     /**
      * "Whole tree" never zooms out further than this (leaves stay about 7 points on screen). A tree
      * too big to fit at this scale opens with its ground just above the buttons and is panned.
      */
-    wholeMinScale: 0.03,
+    wholeMinScale: 0.012,
     /**
      * The tree is drawn at one fixed scale (tree points to screen points) at every size: leaves,
      * grass and roots stay the same size on screen and only the tree itself grows. The view opens
@@ -324,6 +324,15 @@ export const GROWTH = {
     /** Below these zooms leaves are drawn bigger and fewer (levels 1 and 2), so the crown reads green from afar. */
     lodNear: 0.24,
     lodFar: 0.12,
+    /**
+     * Farther out than this (only the very largest trees' whole view), each branch tip also gets a
+     * cluster of big leaves (tipClusterLeaves of them, tipClusterSize x a leaf, spread over
+     * tipClusterSpread), so a crown that wide still reads green.
+     */
+    lodTips: 0.04,
+    tipClusterLeaves: 2,
+    tipClusterSize: 1.5,
+    tipClusterSpread: 90,
     /** At most this many path names show at once (newest growth first); tap a branch to see its name. */
     maxLabels: 10,
     /** The view opens with the newest growth this far down the screen (fraction of its height). */

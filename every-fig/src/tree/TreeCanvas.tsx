@@ -129,7 +129,7 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
     if (!font || !size.w) return;
     const V = GROWTH.view;
     const sc = scale.value;
-    setLod(sc < V.lodFar ? 2 : sc < V.lodNear ? 1 : 0);
+    setLod(sc < V.lodTips ? 3 : sc < V.lodFar ? 2 : sc < V.lodNear ? 1 : 0);
     setLabels(
       placeLabels({
         layout,
@@ -188,9 +188,20 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
     const margin = 12;
     const top = topInset + 16; // just clear of the paper fading in under the header
     const bottom = size.h - bottomInset - WHOLE_BOTTOM_ROOM;
-    const byHeight = (bottom - top) / (tb.maxY - tb.minY);
-    const byWidth = (size.w - margin * 2) / (tb.maxX - tb.minX);
-    const fit = Math.min(GROWTH.view.maxScale, byHeight, byWidth);
+    let byHeight = (bottom - top) / (tb.maxY - tb.minY);
+    let byWidth = (size.w - margin * 2) / (tb.maxX - tb.minX);
+    let fit = Math.min(GROWTH.view.maxScale, byHeight, byWidth);
+    if (fit < GROWTH.view.lodTips) {
+      // That far out the tips carry big leaf clusters (see tipClusters): keep them inside too.
+      const V = GROWTH.view;
+      const pad = V.tipClusterSpread + (GROWTH.foliage.leafSizeMax * V.tipClusterSize) / 2;
+      tb.minX -= pad;
+      tb.maxX += pad;
+      tb.minY -= pad;
+      byHeight = (bottom - top) / (tb.maxY - tb.minY);
+      byWidth = (size.w - margin * 2) / (tb.maxX - tb.minX);
+      fit = Math.min(GROWTH.view.maxScale, byHeight, byWidth);
+    }
     const s = Math.max(GROWTH.view.wholeMinScale, fit);
     const x = size.w / 2 - ((tb.minX + tb.maxX) / 2) * s;
     const centred = byWidth < byHeight && s === fit;
@@ -619,6 +630,58 @@ function leafLod(leaves: SpriteGeom[], level: number): SpriteGeom[] {
   return out;
 }
 
+/**
+ * For the very farthest view (level 3): a cluster of big leaves at every branch tip, each leaf
+ * using the drawing of a leaf already near that tip, so the crown keeps its own colours. Fixed by
+ * the layout (hashes, no rng), so it never shifts.
+ */
+function tipClusters(layout: TreeLayout): SpriteGeom[] {
+  const V = GROWTH.view;
+  const CELL = 120;
+  const grid = new Map<string, SpriteGeom[]>();
+  for (const l of layout.leaves) {
+    const k = `${Math.floor(l.x / CELL)},${Math.floor(l.y / CELL)}`;
+    const list = grid.get(k);
+    if (list) list.push(l);
+    else grid.set(k, [l]);
+  }
+  const near = (x: number, y: number): SpriteGeom | null => {
+    let best: SpriteGeom | null = null;
+    let bd = Infinity;
+    const gx = Math.floor(x / CELL);
+    const gy = Math.floor(y / CELL);
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++)
+        for (const l of grid.get(`${gx + i},${gy + j}`) ?? []) {
+          const d = (l.x - x) ** 2 + (l.y - y) ** 2;
+          if (d < bd) {
+            bd = d;
+            best = l;
+          }
+        }
+    return best;
+  };
+  const out: SpriteGeom[] = [];
+  for (const b of layout.branches) {
+    if (!b.tip) continue;
+    const h = hashString(b.id + ':far');
+    const leaf = near(b.end.x, b.end.y);
+    const size = (leaf?.size ?? 40) * V.tipClusterSize;
+    for (let j = 0; j < V.tipClusterLeaves; j++) {
+      const a = (((h >>> (j * 5)) % 360) * Math.PI) / 180;
+      const r = V.tipClusterSpread * (0.25 + (((h >>> (j * 3 + 1)) % 100) / 100) * 0.75);
+      out.push({
+        x: b.end.x + Math.cos(a) * r,
+        y: b.end.y + Math.sin(a) * r,
+        angle: a,
+        size,
+        variant: leaf?.variant ?? 1,
+      });
+    }
+  }
+  return out;
+}
+
 /** The tree is drawn in square chunks of this many world units; only chunks near the screen are drawn. */
 const CHUNK = 800;
 /** The chunk rectangle (inclusive indices) a view needs: the screen plus most of a screen of margin each side. */
@@ -843,7 +906,8 @@ const TreeDrawing = memo(function TreeDrawing({
     leafCache.current = { layout, leaves: images.leaves, byLevel: new Map() };
   let leafChunks = leafCache.current.byLevel.get(lod);
   if (!leafChunks) {
-    leafChunks = chunked(leafLod(layout.leaves, lod), images.leaves, ART_METRICS.leafAnchor);
+    const far = lod === 3 ? [...leafLod(layout.leaves, 2), ...tipClusters(layout)] : leafLod(layout.leaves, lod);
+    leafChunks = chunked(far, images.leaves, ART_METRICS.leafAnchor);
     leafCache.current.byLevel.set(lod, leafChunks);
   }
   const clusterBatches = useMemo(
