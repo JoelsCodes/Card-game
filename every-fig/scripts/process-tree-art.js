@@ -68,6 +68,12 @@ const NOISE = 0.025; // paper grain and scanner noise below this is cleared
 // encloses (bark, pale highlights) becomes opaque.
 const OUTLINE = 0.5;
 
+// Pieces whose paint is cut off at the ink outline (raw names). Their generator painted an opaque
+// pale band outside the line that shows as a rim on dark backgrounds. Every other piece keeps its
+// soft bleed past the ink, which is part of the look.
+const CUT_AT_INK = ['fig-2', 'fig-4', 'fig-5'];
+const INK = 90; // a pixel is ink when all its channels are below this (and it is mostly opaque)
+
 const NOTES = {
   bark: 'the wood is drawn from whole pieces with their ink outline (trunk-1..5, branch-1..6, branch-tip), not from a bark texture',
 };
@@ -193,7 +199,7 @@ function unmixWhite(rgba) {
 }
 
 /** Separable min (erode) or box-mean (blur) over a (2r+1)² square of a w×h float array. */
-function filter2(src, w, h, r, kind) {
+function filter2(src, w, h, r, kind, pad = 0) {
   const pass = (a, horizontal) => {
     const out = new Float32Array(a.length);
     const len = horizontal ? w : h, lines = horizontal ? h : w;
@@ -202,8 +208,8 @@ function filter2(src, w, h, r, kind) {
         let v = kind === 'min' ? Infinity : 0, count = 0;
         for (let d = -r; d <= r; d++) {
           const q = p + d;
-          // Outside the image counts as clear, so edges touching the border erode too.
-          const x = q < 0 || q >= len ? 0 : a[horizontal ? line * w + q : q * w + line];
+          // Outside the image counts as `pad` (clear by default, so edges touching the border erode too).
+          const x = q < 0 || q >= len ? pad : a[horizontal ? line * w + q : q * w + line];
           if (kind === 'min') v = Math.min(v, x);
           else { v += x; count++; }
         }
@@ -289,6 +295,40 @@ function placement(piece, s, W, H, cw, ch) {
   }
 }
 
+/**
+ * Clears the paint outside the ink outline. The outline (thickened by `gap` pixels, so small breaks
+ * in a loose line are closed) is a wall; everything reachable from the image's edge without crossing
+ * it becomes transparent. The edge left behind is softened afterwards by tightenEdge.
+ */
+function cutAtInk(rgba, w, h, gap) {
+  const n = w * h;
+  const free = new Float32Array(n); // 1 where not ink
+  for (let i = 0; i < n; i++) {
+    const p = i * 4;
+    free[i] = rgba[p + 3] > 128 && rgba[p] < INK && rgba[p + 1] < INK && rgba[p + 2] < INK ? 0 : 1;
+  }
+  const open = filter2(free, w, h, gap, 'min', 1); // 0 within `gap` of any ink (beyond the image is not ink)
+  const outside = new Uint8Array(n);
+  const stack = [];
+  const push = (i) => {
+    if (!outside[i] && open[i] > 0) { outside[i] = 1; stack.push(i); }
+  };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (stack.length) {
+    const i = stack.pop();
+    const x = i % w;
+    if (x > 0) push(i - 1);
+    if (x < w - 1) push(i + 1);
+    if (i >= w) push(i - w);
+    if (i < n - w) push(i + w);
+  }
+  let cut = 0;
+  for (let i = 0; i < n; i++)
+    if (outside[i] && rgba[i * 4 + 3]) { rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = rgba[i * 4 + 3] = 0; cut++; }
+  return cut;
+}
+
 async function processPiece(file, piece, outName) {
   const src = sharp(file).rotate(); // respect camera/scanner orientation
   const written = [];
@@ -331,6 +371,8 @@ async function processPiece(file, piece, outName) {
     const S = SCALES[SCALES.length - 1];
     const at = placement(piece, S, piece.w * S, piece.h * S, box.width, box.height);
     const r = Math.max(1, Math.round(box.width / at.w));
+    if (CUT_AT_INK.includes(path.basename(file, path.extname(file)).toLowerCase().replace(/_/g, '-')))
+      cutAtInk(rgba, info.width, info.height, 2 * r);
     tightenEdge(rgba, info.width, info.height, r);
     box = trimBox(rgba, info.width, info.height);
   }
@@ -454,4 +496,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { removePaper, keepAlpha, hasOwnAlpha, unmixWhite, tightenEdge, trimBox, placement, PIECES };
+module.exports = { cutAtInk, CUT_AT_INK, removePaper, keepAlpha, hasOwnAlpha, unmixWhite, tightenEdge, trimBox, placement, PIECES };
