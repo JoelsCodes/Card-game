@@ -87,6 +87,57 @@ export const GROWTH = {
     rootMaxThickness: 26,
   },
 
+  /**
+   * The dome: after `splitAfter` own paths on the trunk, the trunk stops growing taller and splits
+   * into limbsMin..limbsMax main limbs (per tree, from its id) that spread up and outward. Every later
+   * own path grows from a limb, at the free slot nearest the fork (wider counts less than taller, by
+   * `squash`), so the crown fills from the inside out into a dome wider than it is tall. Each limb
+   * steers toward the middle of its own share (sector) of the dome; when that share grows wider than
+   * 2 x `spacing` where the limb has reached, the limb grows a side limb that takes half of it.
+   */
+  dome: {
+    splitAfter: 55,
+    /** After the split the trunk's top is this fraction of its base width (it carries the crown). */
+    topFraction: 0.55,
+    limbsMin: 3,
+    limbsMax: 5,
+    /** The dome's sector, degrees above horizontal (seen from the fork). */
+    spanLow: 8,
+    spanHigh: 172,
+    /** Main limbs leave the fork this many degrees steeper than the middle of their share. */
+    lift: 16,
+    /** A side limb leaves its parent at this many degrees. */
+    sideAngle: 34,
+    /** Most a limb turns per step (degrees), and how far ahead it aims. */
+    steer: 0.8,
+    lookAhead: 900,
+    /** Gentle wander: degrees, and the distance of one wave. */
+    wave: 4,
+    waveLength: 1300,
+    spacing: 700,
+    /** A limb splits again only this far beyond its last split. */
+    splitGap: 500,
+    squash: 1,
+    /** Wood step along a limb; slots for paths every slotStep (sides alternating), the first one firstSlot out. */
+    step: 20,
+    slotStep: 40,
+    firstSlot: 120,
+    /** Bare wood beyond a limb's outermost path. */
+    tipRoom: 60,
+    /** Paths leave a limb this many degrees off its direction (random in the range). */
+    pathAngleMin: 28,
+    pathAngleMax: 52,
+    /** Size of paths on limbs (like the top of the trunk), and their droop per entry. */
+    pathLength: 1,
+    pathThick: 0.9,
+    pathDroop: 0.6,
+    /** Limb thickness: tip + perSqrtPath * sqrt(paths beyond), at most maxFraction of the trunk top (side limbs: of their parent there). */
+    tipThickness: 12,
+    perSqrtPath: 9,
+    maxFraction: 0.8,
+    sideFraction: 0.8,
+  },
+
   limb: {
     /**
      * The trunk splits into mainMin..mainMax main limbs (per tree, from its id): two with the
