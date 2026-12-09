@@ -40,7 +40,7 @@ import {
   useCompetingGestures,
   useTapGesture,
 } from 'react-native-gesture-handler';
-import { useAnimatedReaction, useDerivedValue, useSharedValue, withDecay, withTiming, Easing, type SharedValue } from 'react-native-reanimated';
+import { useDerivedValue, useSharedValue, withDecay, withTiming, Easing, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { GROWTH } from '../config/growth';
 import type { Branch, EntrySegment, Limb } from '../types';
@@ -66,7 +66,7 @@ const LABEL_SIZE = 16;
 /** In the whole-tree view, the bottom of the tree stays this far above the safe area: clear of the buttons. */
 const WHOLE_BOTTOM_ROOM = 66;
 /** Path names stay this far inside the left and right screen edges (room for their outline too). */
-const LABEL_EDGE = 14;
+const LABEL_EDGE = 12;
 /**
  * Leaves, figs and grass are drawn much smaller than their images: sample them smoothly, through
  * mipmaps, so they don't sparkle or look speckled when scaled down.
@@ -91,34 +91,9 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
   // Labels are laid out on screen whenever the view comes to rest.
   const [labels, setLabels] = useState<PlacedLabel[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [lod, setLod] = useState(0);
-  // While a big tree is being panned or pinched it is drawn with half its leaves (see leafLod).
-  const [moving, setMoving] = useState(false);
-  // Which chunks of the tree are drawn: those near the screen, kept current while panning (see CHUNK).
-  const [vis, setVis] = useState<Visible | null>(null);
-  const updateVis = useCallback(() => {
-    if (!size.w) return;
-    const v = visibleFor(tx.value, ty.value, scale.value, size.w, size.h);
-    setVis((o) => (o && visKey(o) === visKey(v) ? o : v));
-  }, [size, tx, ty, scale]);
-  const visSize = size;
-  useAnimatedReaction(
-    () => {
-      if (!visSize.w) return -1;
-      const v = visibleFor(tx.value, ty.value, scale.value, visSize.w, visSize.h);
-      return ((v.cx0 + 512) * 1024 + (v.cx1 + 512)) * 1024 * 1024 + (v.cy0 + 512) * 1024 + (v.cy1 + 512);
-    },
-    (k, prev) => {
-      if (k !== prev) scheduleOnRN(updateVis);
-    },
-    [visSize, updateVis],
-  );
   const settle = useCallback(() => {
     if (!font || !size.w) return;
     const V = GROWTH.view;
-    const sc = scale.value;
-    setMoving(false);
-    setLod(sc < V.lodFar ? 2 : sc < V.lodNear ? 1 : 0);
     setLabels(
       placeLabels({
         layout,
@@ -130,8 +105,6 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
         selected,
         prefer: focus ? [focus.branchId] : [],
         max: V.maxLabels,
-        crowdRadius: V.labelCrowdRadius,
-        crowdMax: 2,
         pad: V.labelPadding,
         edge: LABEL_EDGE,
       }),
@@ -236,10 +209,6 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
 
   const pan = usePanGesture({
     minDistance: 6,
-    onActivate: () => {
-      'worklet';
-      scheduleOnRN(setMoving, true);
-    },
     onUpdate: (e) => {
       'worklet';
       const b = bounds.value;
@@ -316,7 +285,7 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
               </Rect>
             )}
             <Group transform={transform}>
-              <TreeDrawing layout={layout} images={images} lod={lod === 0 && moving && layout.leaves.length > 3000 ? 3 : lod} vis={vis} />
+              <TreeDrawing layout={layout} images={images} />
               {font && labels.map((l) => <Label key={l.id} label={l} font={font} scale={scale} />)}
             </Group>
             {/* Paper fades in under the header, so nothing shows behind the title or its button. */}
@@ -439,49 +408,6 @@ function sprites(items: SpriteGeom[], img: SkImage, anchor: { x: number; y: numb
   return { sprites, transforms };
 }
 
-/**
- * Leaves for a far-away view: fewer, bigger leaves that cover the same ground (level 1: half as
- * many at 1.5x; level 2: a third as many at 2.6x), picked by position in the list so the choice is
- * stable. The crown then reads green and full instead of a scatter of specks.
- */
-function leafLod(leaves: SpriteGeom[], level: number): SpriteGeom[] {
-  if (level <= 0) return leaves;
-  // Level 3 is only while the view is moving: half the leaves, same size (a lighter frame).
-  const every = level === 1 || level === 3 ? 2 : 3;
-  const grow = level === 1 ? 1.5 : level === 2 ? 2.6 : 1;
-  const out: SpriteGeom[] = [];
-  for (let i = 0; i < leaves.length; i += every) out.push({ ...leaves[i], size: leaves[i].size * grow });
-  return out;
-}
-
-/** The tree is drawn in square chunks of this many world units; only chunks near the screen are drawn. */
-const CHUNK = 800;
-/** The chunk rectangle (inclusive indices) a view needs: the screen plus most of a screen of margin each side. */
-export interface Visible {
-  cx0: number;
-  cx1: number;
-  cy0: number;
-  cy1: number;
-}
-function visibleFor(tx: number, ty: number, s: number, w: number, h: number): Visible {
-  'worklet';
-  const mx = (w / s) * 0.6;
-  const my = (h / s) * 0.6;
-  return {
-    cx0: Math.floor((-tx / s - mx) / CHUNK),
-    cx1: Math.floor(((w - tx) / s + mx) / CHUNK),
-    cy0: Math.floor((-ty / s - my) / CHUNK),
-    cy1: Math.floor(((h - ty) / s + my) / CHUNK),
-  };
-}
-const visKey = (v: Visible) => ((v.cx0 + 512) * 1024 + (v.cx1 + 512)) * 1024 * 1024 + (v.cy0 + 512) * 1024 + (v.cy1 + 512);
-const chunkOf = (x: number, y: number) => Math.floor(x / CHUNK) * 4096 + Math.floor(y / CHUNK);
-const inView = (c: number, v: Visible) => {
-  const cy = ((c % 4096) + 4096 + 2048) % 4096 - 2048; // undo the packing (cy may be negative)
-  const cx = (c - cy) / 4096;
-  return cx >= v.cx0 && cx <= v.cx1 && cy >= v.cy0 && cy <= v.cy1;
-};
-
 function byVariant(items: SpriteGeom[], n: number): SpriteGeom[][] {
   const groups: SpriteGeom[][] = Array.from({ length: n }, () => []);
   for (const s of items) groups[(s.variant - 1) % n].push(s);
@@ -492,31 +418,21 @@ function byVariant(items: SpriteGeom[], n: number): SpriteGeom[][] {
 const TreeDrawing = memo(function TreeDrawing({
   layout,
   images,
-  lod = 0,
-  vis = null,
 }: {
   layout: TreeLayout;
   images: TreeImages;
-  /** 0 close, 1 and 2 zoomed out: bigger, fewer leaves. */
-  lod?: number;
-  /** Chunks to draw (null = everything, for thumbnails). */
-  vis?: Visible | null;
 }) {
   const { trunk } = layout;
   const wood = (p: SpinePoint) => p.t / ART_METRICS.woodFraction / 2;
 
   // Wood meshes, batched per (depth, image). Deepest forks first so each tucks behind its parent.
-  // Branch wood is split into chunks (see CHUNK) so panning only draws what is near the screen.
-  const woodChunks = useMemo(() => {
-    const chunks = new Map<number, { key: string; image: SkImage; mesh: Mesh }[]>();
+  const woodLayers = useMemo(() => {
+    const layers: { key: string; image: SkImage; mesh: Mesh }[] = [];
     const depths = [...new Set(layout.branches.map((b) => b.depth))].sort((a, b) => b - a);
     for (const d of depths) {
-      const per = new Map<number, Map<SkImage, Mesh>>();
+      const byImg = new Map<SkImage, Mesh>();
       const add = (img: SkImage | null, s: Strip) => {
         if (!img) return;
-        const c = chunkOf(s.points[0].x, s.points[0].y);
-        const byImg = per.get(c) ?? new Map<SkImage, Mesh>();
-        per.set(c, byImg);
         const m = byImg.get(img) ?? newMesh();
         byImg.set(img, m);
         addStrip(m, s.points, img, wood, s.flip);
@@ -526,19 +442,9 @@ const TreeDrawing = memo(function TreeDrawing({
         for (const s of br.segments) add(images.segments[s.variant - 1], s);
         if (br.tip) add(images.tip, br.tip);
       }
-      for (const [c, byImg] of per) {
-        const list = chunks.get(c) ?? [];
-        chunks.set(c, list);
-        let i = 0;
-        for (const [image, mesh] of byImg) list.push({ key: `c${c}d${d}-${i++}`, image, mesh });
-      }
+      let i = 0;
+      for (const [image, mesh] of byImg) layers.push({ key: `d${d}-${i++}`, image, mesh });
     }
-    return chunks;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layout, images.segments, images.tip]);
-
-  const limbLayers = useMemo(() => {
-    const layers: { key: string; image: SkImage; mesh: Mesh }[] = [];
     // Limbs over the branches that sprout from them: side limbs, then main limbs over those (and
     // all under the trunk). The lead main limb is drawn with the trunk.
     for (const main of [false, true]) {
@@ -608,32 +514,14 @@ const TreeDrawing = memo(function TreeDrawing({
     [layout, images.grass],
   );
 
-  /** Sprites grouped by chunk, then batched per drawing: [chunk, batches]. */
-  const chunked = (items: SpriteGeom[], imgs: (SkImage | null)[], anchor: { x: number; y: number }) => {
-    const per = new Map<number, SpriteGeom[]>();
-    for (const it of items) {
-      const c = chunkOf(it.x, it.y);
-      const list = per.get(c);
-      if (list) list.push(it);
-      else per.set(c, [it]);
-    }
-    return [...per].map(([c, list]) => ({
-      c,
-      batches: byVariant(list, imgs.length).map((group, i) => {
-        const img = imgs[i];
-        return img && group.length ? { img, ...sprites(group, img, anchor) } : null;
+  const leafBatches = useMemo(
+    () =>
+      byVariant(layout.leaves, images.leaves.length).map((items, i) => {
+        const img = images.leaves[i];
+        return img && items.length ? { img, ...sprites(items, img, ART_METRICS.leafAnchor) } : null;
       }),
-    }));
-  };
-  // Each level's batches are built once per layout (switching level while panning must not stall).
-  const leafCache = useRef<{ layout: TreeLayout; leaves: (SkImage | null)[]; byLevel: Map<number, ReturnType<typeof chunked>> } | null>(null);
-  if (!leafCache.current || leafCache.current.layout !== layout || leafCache.current.leaves !== images.leaves)
-    leafCache.current = { layout, leaves: images.leaves, byLevel: new Map() };
-  let leafChunks = leafCache.current.byLevel.get(lod);
-  if (!leafChunks) {
-    leafChunks = chunked(leafLod(layout.leaves, lod), images.leaves, ART_METRICS.leafAnchor);
-    leafCache.current.byLevel.set(lod, leafChunks);
-  }
+    [layout, images.leaves],
+  );
   const clusterBatches = useMemo(
     () =>
       byVariant(layout.clusters, images.clusters.length).map((items, i) => {
@@ -642,9 +530,15 @@ const TreeDrawing = memo(function TreeDrawing({
       }),
     [layout, images.clusters],
   );
-  const figChunks = useMemo(
-    () => chunked(layout.branches.flatMap((b) => b.figs), images.figs, ART_METRICS.figAnchor),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const figBatches = useMemo(
+    () =>
+      byVariant(
+        layout.branches.flatMap((b) => b.figs),
+        images.figs.length,
+      ).map((items, i) => {
+        const img = images.figs[i];
+        return img && items.length ? { img, ...sprites(items, img, ART_METRICS.figAnchor) } : null;
+      }),
     [layout, images.figs],
   );
 
@@ -661,25 +555,14 @@ const TreeDrawing = memo(function TreeDrawing({
       {roots.map(([img, mesh], i) => (
         <WoodMesh key={`r${i}`} mesh={mesh} image={img} />
       ))}
-      {[...woodChunks].map(([c, list]) =>
-        vis && !inView(c, vis) ? null : list.map((l) => <WoodMesh key={l.key} mesh={l.mesh} image={l.image} />),
-      )}
-      {limbLayers.map((l) => (
+      {woodLayers.map((l) => (
         <WoodMesh key={l.key} mesh={l.mesh} image={l.image} />
       ))}
       {trunkMesh && trunkImg && <WoodMesh mesh={trunkMesh} image={trunkImg} />}
       {leadTip && images.tip && <WoodMesh mesh={leadTip} image={images.tip} />}
       {grassBatches.map((b, i) => b && <Atlas key={`g${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />)}
-      {leafChunks.map(({ c, batches }) =>
-        vis && !inView(c, vis)
-          ? null
-          : batches.map((b, i) => b && <Atlas key={`l${c}-${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />),
-      )}
-      {figChunks.map(({ c, batches }) =>
-        vis && !inView(c, vis)
-          ? null
-          : batches.map((b, i) => b && <Atlas key={`f${c}-${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />),
-      )}
+      {leafBatches.map((b, i) => b && <Atlas key={`l${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />)}
+      {figBatches.map((b, i) => b && <Atlas key={`f${i}`} image={b.img} sprites={b.sprites} transforms={b.transforms} sampling={SMOOTH} />)}
     </Group>
   );
 });

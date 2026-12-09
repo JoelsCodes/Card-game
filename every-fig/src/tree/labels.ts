@@ -83,9 +83,6 @@ export interface LabelInput {
   prefer?: string[];
   /** Show at most this many labels (the selected one always shows). */
   max?: number;
-  /** Spread: at most `crowdMax` labels within `crowdRadius` screen points of each other (selected one excepted). */
-  crowdRadius?: number;
-  crowdMax?: number;
   pad?: number;
   /** Labels stay at least this far inside the left and right screen edges (default: pad). */
   edge?: number;
@@ -188,18 +185,6 @@ export function placeLabels(inp: LabelInput): PlacedLabel[] {
       }
     }
     if (!pick) continue;
-    if (id !== inp.selected) {
-      const r = rectOf(pick);
-      const cx = (r.x0 + r.x1) / 2;
-      const cy = (r.y0 + r.y1) / 2;
-      const R = inp.crowdRadius ?? 0;
-      const max = (inp.crowdMax ?? Infinity) - 1; // other names allowed near any one name
-      const ctr = (q: Rect) => [(q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2];
-      const dist = (a: Rect, b: Rect) => Math.hypot(ctr(a)[0] - ctr(b)[0], ctr(a)[1] - ctr(b)[1]);
-      const near = placed.filter((q) => dist(q, r) < R);
-      // Neither this name nor any name it would join may end up with too many neighbours.
-      if (near.length > max || near.some((q) => placed.filter((o) => o !== q && dist(o, q) < R).length + 1 > max)) continue; // shows when tapped
-    }
     placed.push(rectOf(pick));
     out.push({ id, text, ax: br.label.x, ay: br.label.y, dx: pick[0], dy: pick[1], w });
   }

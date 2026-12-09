@@ -288,14 +288,8 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
     /** Height up the trunk, 0..1. */
     u: number;
   }
-  /**
-   * The trunk: up to the newest path, plus a leader above it, where the crown splits off. After
-   * capSlots paths it stops getting taller for good; later paths grow off the crown.
-   */
-  const K0 = T.capSlots;
-  const nOwn = ownPaths.length;
-  const H = T.firstSlot + Math.max(0, Math.min(nOwn, K0) - 1) * T.slotStep + T.leader;
-  const Hcap = T.firstSlot + (K0 - 1) * T.slotStep + T.leader;
+  /** The trunk: up to the newest path, plus a leader above it, where the crown splits off. */
+  const H = T.firstSlot + Math.max(0, ownPaths.length - 1) * T.slotStep + T.leader;
 
   // ---- Trunk width -------------------------------------------------------------------
   // Thick at the base (trunkWidth: soft cap), narrowing steadily to crownW at the top, where it
@@ -306,16 +300,14 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
 
   // Branch size by height: lower (older) branches are longer and thicker, in proportion to how
   // grown the trunk is (so a young tree has no giants and an old one's branches are never twigs).
-  // Frozen at a fixed trunk (not the tree's current size) so a branch's size never changes later.
-  const grownUp = T.scaleGrown;
-  const grownCap = Math.min(T.maxWidth, trunkWidth(Math.min(nAll, K0), cfg)) / T.maxWidth;
+  const grownUp = baseW / T.maxWidth;
   const lenMult = (u: number) => lerp(T.topScale, 1 + T.lengthBoost * grownUp, Math.pow(1 - u, T.scaleCurve));
   const thickMult = (u: number) => lerp(T.topThick, 1 + T.thickBoost * grownUp, Math.pow(1 - u, T.scaleCurve));
 
   // Each branch starts at the bark: the trunk's outer edge on its side, at its slot, and grows out.
   // The edge is where the bark was when the path was made (from the path count then, not now), so
   // it never moves as paths are added; the trunk, which draws over its branches, thickens around it.
-  const sprouts: Sprout[] = ownPaths.slice(0, K0).map((b, k) => {
+  const sprouts: Sprout[] = ownPaths.map((b, k) => {
     const h = T.firstSlot + k * T.slotStep;
     const y = -h;
     const side = (k % 2 === 0 ? s0 : -s0) as -1 | 1;
@@ -323,7 +315,7 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
     const edge = lerp(Math.min(T.maxWidth, trunkWidth(k + 1, cfg)), T.leaderTipWidth, Math.pow(h / Hk, 0.75)) / 2;
     // Angle: flatter low down (the lower limbs spread wide), steeper higher up, each with its own
     // seeded variation; they also droop a little more the lower they are (see grow).
-    const u = h / Hcap;
+    const u = h / H;
     const pr = placeRand(b);
     // Mostly a slow wave up the trunk (so neighbours on a side stay roughly parallel and don't
     // cross), with a little of the path's own seed on top.
@@ -544,24 +536,86 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
     return [...kidGeoms, geom];
   };
 
+  // Each own path from its trunk slot, oldest first.
+  for (const sp of sprouts) {
+    const r = rng(sp.b.layoutSeed ^ hashString(sp.b.id + ':start'));
+    const pref = clamp(sp.angle + (r() - 0.5) * 8, B.minAngle + 10, B.maxAngle - 30);
+    out.push(...grow(sp.b, { x: sp.x, y: sp.y }, sp.angle, pref, sp.side, 0, T.branchStartDist, T.branchWave, {
+      len: lenMult(sp.u),
+      thick: thickMult(sp.u),
+      droop: T.droop * (1 - sp.u),
+    }));
+  }
+  const spine: SpinePoint[] = [];
+  const steps = Math.max(8, Math.ceil(H / 14));
+  for (let j = 0; j <= steps; j++) {
+    const y = lerp(14, -H, j / steps);
+    spine.push({ x: swayX(y), y, t: widthAt(y), h: -Math.PI / 2 });
+  }
+  for (let j = 0; j < spine.length; j++) {
+    const a = spine[Math.max(0, j - 1)];
+    const b = spine[Math.min(spine.length - 1, j + 1)];
+    spine[j].h = Math.atan2(b.y - a.y, b.x - a.x);
+  }
+  out.sort((p, q) => q.depth - p.depth);
+
+  // ---- Roots and grass: fixed sizes (like leaves), only more of them as the tree grows ----------
+  const roots: Strip[] = [];
+  const nRoots = Math.round(lerp(T.rootsYoung, T.rootsMature, m));
+  for (let i = 0; i < nRoots; i++) {
+    const rr = rng(0x2007 + i * 131);
+    const side = i % 2 === 0 ? -1 : 1;
+    // From the trunk's foot, spread across its width; fixed length and thickness.
+    let x = side * baseW * (0.18 + 0.3 * ((i >> 1) / Math.max(1, nRoots / 2)) + rr() * 0.08);
+    let y = -6 - rr() * 8;
+    let a = -(18 + rr() * 22);
+    const len = lerp(T.rootLengthMin, T.rootLengthMax, rr());
+    const t0 = Math.min(T.rootMaxThickness, baseW * 0.34);
+    const N = 10;
+    const pts: SpinePoint[] = [];
+    for (let j = 0; j <= N; j++) {
+      if (j > 0) {
+        a = lerp(a, -4 + rr() * 6, 0.25);
+        x += side * Math.cos(a * DEG) * (len / N);
+        y += -Math.sin(a * DEG) * (len / N);
+      }
+      pts.push({ x, y: Math.min(y, 10), t: lerp(t0, 2.5, j / N), h: screenAngle(a, side) });
+    }
+    roots.push({ kind: 'root', variant: 1 + (i % art.segmentVariants), depth: -1, points: pts, flip: side < 0, branchId: '', entryId: '' });
+  }
+  // The ground patch widens with the tree; its grass tufts are sprites of a fixed size.
+  const G = cfg.ground;
+  const groundW = Math.max(G.minWidth, baseW * G.widthPerTrunk);
+  const grass: SpriteGeom[] = [];
+  {
+    const gr = rng(0x96a55);
+    const n = Math.floor(groundW / G.tuftEvery);
+    for (let i = 0; i < n; i++) {
+      const side = i % 2 ? 1 : -1;
+      const x = side * (baseW * 0.55 + Math.pow(gr(), 1.2) * (groundW * 0.44 - baseW * 0.55));
+      grass.push({
+        x,
+        y: 4 + gr() * 16,
+        angle: (gr() - 0.5) * 0.2,
+        size: lerp(G.tuftSizeMin, G.tuftSizeMax, gr()),
+        variant: 1 + Math.floor(gr() * art.grassVariants),
+      });
+    }
+  }
+
   // ---- The crown: the trunk splits at its top into a few main limbs (one upright, two spreading) ----
   // Structure only (no entries, no label), with leaves along them. Sized from the trunk, placed at
   // the top, so they carry on up as the tree gets taller; every path's own branch is untouched.
   const limbGeoms: LimbGeom[] = [];
-  const topX = swayX(-H);
+  const crownLeafStart = leaves.length;
   {
-    // Sized from the trunk's width as of the cap (so the limbs stop changing once the trunk stops
-    // growing). Before the cap there are three; at the cap the tree grows its set of 3-5.
-    const reach = T.crownLength + T.crownLengthBoost * grownCap;
-    const nLimbs = nOwn >= K0 ? 3 + (hashString((ownPaths[0]?.userId ?? '') + ':limbs') % 3) : 3;
-    const allSpecs = [
+    const topX = swayX(-H);
+    const reach = T.crownLength + T.crownLengthBoost * grownUp;
+    const specs = [
       { id: 'crown-lead', side: s0, angle: T.crownLeadAngle, len: reach * 1.25, lead: true },
       { id: 'crown-a', side: -1 as -1 | 1, angle: T.crownSideAngle, len: reach, lead: false },
       { id: 'crown-b', side: 1 as -1 | 1, angle: T.crownSideAngle + 6, len: reach * 0.9, lead: false },
-      { id: 'crown-c', side: -1 as -1 | 1, angle: T.crownSideAngle + 22, len: reach * 0.8, lead: false },
-      { id: 'crown-d', side: 1 as -1 | 1, angle: T.crownSideAngle - 12, len: reach * 1.1, lead: false },
     ];
-    const specs = allSpecs.slice(0, nLimbs);
     for (const sp of specs) {
       const r = rng(hashString(sp.id + (ownPaths[0]?.userId ?? '')));
       const phase = r() * TAU;
@@ -624,179 +678,6 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
       const clumpsN = 4 + Math.round(reach / 120);
       for (let j = 0; j < clumpsN; j++) clump(spine[Math.min(spine.length - 1, 2 + Math.floor(((spine.length - 3) * (j + 1)) / clumpsN))], cr, 1, seed, j, true);
       for (let j = 0; j < 3; j++) clump(tipPts[Math.min(tipPts.length - 1, j + 1)], cr, 1, seed, 100 + j, true);
-    }
-  }
-
-  // Crown leaves are made first but listed after the paths' (so a path's leaves stay in place).
-  const crownLeavesArr = leaves.splice(0, leaves.length);
-
-  // ---- Crown phase: after the trunk stops, each new path grows off the wood already there ----------
-  // Path k >= capSlots has a fixed target spot in the dome (a spiral over a wide half-ellipse above
-  // the trunk's top: older paths inside and lower, newer further out and up, density fixed so the
-  // dome only gets bigger). It grows from the existing wood point (a limb, or a joint on an older
-  // branch that existed when the path was made) that is about one branch length from its spot, and
-  // aims at it. Only things that existed at the path's creation are looked at, so nothing already
-  // placed moves and a time lapse replays exactly.
-  const entryTime = new Map(segmentsIn.map((e) => [e.id, e.createdAt]));
-  const CELL = 160;
-  interface HostPt {
-    x: number;
-    y: number;
-    side: -1 | 1;
-    born: string;
-  }
-  const hostGrid = new Map<string, HostPt[]>();
-  const usedGrid = new Map<string, { x: number; y: number }[]>();
-  const cellOf = (v: number) => Math.floor(v / CELL);
-  const addTo = <Q extends { x: number; y: number }>(g: Map<string, Q[]>, q: Q) => {
-    const key = cellOf(q.x) + ',' + cellOf(q.y);
-    const list = g.get(key);
-    if (list) list.push(q);
-    else g.set(key, [q]);
-  };
-  const nearUsed = (x: number, y: number) => {
-    for (let cx = cellOf(x - T.hostGap); cx <= cellOf(x + T.hostGap); cx++)
-      for (let cy = cellOf(y - T.hostGap); cy <= cellOf(y + T.hostGap); cy++)
-        for (const u of usedGrid.get(cx + ',' + cy) ?? []) if (Math.hypot(u.x - x, u.y - y) < T.hostGap) return true;
-    return false;
-  };
-  const faceX = (y: number) => swayX(y);
-  const addHostGeoms = (geoms: BranchGeom[]) => {
-    for (const g of geoms) {
-      const bornPath = byId.get(g.id)?.createdAt ?? '';
-      for (const st of g.segments) {
-        const born = [bornPath, entryTime.get(st.entryId) ?? ''].sort()[1];
-        for (let q = 1; q < st.points.length; q++) {
-          const pt = st.points[q];
-          if (pt.y > -H - 20 && Math.abs(pt.x - faceX(pt.y)) < T.maxWidth / 2) continue; // not on the trunk's face
-          addTo(hostGrid, { x: pt.x, y: pt.y, side: g.side, born });
-        }
-      }
-    }
-  };
-  for (const l of limbGeoms)
-    l.spine.slice(5).forEach((pt, q) => {
-      if (q % 2 === 0) addTo(hostGrid, { x: pt.x, y: pt.y, side: l.side, born: '' });
-    });
-
-  const cSlot = Math.sqrt((2 * T.crownAreaPerPath) / (Math.PI * T.crownAspectX * T.crownAspectY));
-  const crownPhase = (hashString((ownPaths[0]?.userId ?? '') + ':crown') % 1000) / 1000;
-  const slotAt = (j: number) => {
-    const f = (j * 0.6180339887 + crownPhase) % 1;
-    const phi = f * Math.PI;
-    const wob = 0.88 + 0.24 * ((hashString('slot' + j) & 1023) / 1023);
-    const r = cSlot * Math.sqrt(j + 2) * wob;
-    return { x: topX + T.crownAspectX * r * Math.cos(phi), y: -H - T.crownAspectY * r * Math.sin(phi) };
-  };
-  const findHost = (S: { x: number; y: number }, born: string): HostPt | null => {
-    let R = T.hostDist * 1.5;
-    for (;;) {
-      let best: HostPt | null = null;
-      let bc = Infinity;
-      for (let cx = cellOf(S.x - R); cx <= cellOf(S.x + R); cx++)
-        for (let cy = cellOf(S.y - R); cy <= cellOf(S.y + R); cy++)
-          for (const p of hostGrid.get(cx + ',' + cy) ?? []) {
-            if (p.born > born) continue;
-            if ((p.x - topX) * (S.x - topX) < 0 && Math.abs(p.x - topX) > 60) continue; // stay on its side
-            let cost = Math.abs(Math.hypot(S.x - p.x, S.y - p.y) - T.hostDist);
-            if (p.y < S.y - 80) cost += 250; // would have to grow downward
-            if (cost < bc && !nearUsed(p.x, p.y)) {
-              bc = cost;
-              best = p;
-            }
-          }
-      if (best || R > 60000) return best;
-      R *= 2;
-    }
-  };
-
-  // Each own path: from its trunk slot (the first capSlots), then off the crown.
-  let crownIdx = 0;
-  ownPaths.forEach((b, k) => {
-    if (k < K0) {
-      const sp = sprouts[k];
-      const r = rng(sp.b.layoutSeed ^ hashString(sp.b.id + ':start'));
-      const pref = clamp(sp.angle + (r() - 0.5) * 8, B.minAngle + 10, B.maxAngle - 30);
-      const geoms = grow(sp.b, { x: sp.x, y: sp.y }, sp.angle, pref, sp.side, 0, T.branchStartDist, T.branchWave, {
-        len: lenMult(sp.u),
-        thick: thickMult(sp.u),
-        droop: T.droop * (1 - sp.u),
-      });
-      out.push(...geoms);
-      addHostGeoms(geoms);
-      return;
-    }
-    const S = slotAt(crownIdx++);
-    const host = findHost(S, b.createdAt) ?? { x: topX, y: -H, side: 1 as -1 | 1, born: '' };
-    addTo(usedGrid, { x: host.x, y: host.y });
-    const dx = S.x - host.x;
-    const side: -1 | 1 = Math.abs(dx) < 30 ? host.side : dx > 0 ? 1 : -1;
-    const pr = placeRand(b);
-    const a0 = clamp((Math.atan2(host.y - S.y, Math.max(40, Math.abs(dx))) / DEG) + (pr() - 0.5) * 16, -8, 76);
-    const geoms = grow(b, { x: host.x, y: host.y }, a0, a0, side, 0, T.crownBranchDist, T.branchWave, {
-      len: T.crownBranchLen,
-      thick: 1,
-      droop: T.crownDroop,
-    });
-    out.push(...geoms);
-    addHostGeoms(geoms);
-  });
-  const crownLeafStart = leaves.length;
-  leaves.push(...crownLeavesArr);
-  const spine: SpinePoint[] = [];
-  const steps = Math.max(8, Math.ceil(H / 14));
-  for (let j = 0; j <= steps; j++) {
-    const y = lerp(14, -H, j / steps);
-    spine.push({ x: swayX(y), y, t: widthAt(y), h: -Math.PI / 2 });
-  }
-  for (let j = 0; j < spine.length; j++) {
-    const a = spine[Math.max(0, j - 1)];
-    const b = spine[Math.min(spine.length - 1, j + 1)];
-    spine[j].h = Math.atan2(b.y - a.y, b.x - a.x);
-  }
-  out.sort((p, q) => q.depth - p.depth);
-
-  // ---- Roots and grass: fixed sizes (like leaves), only more of them as the tree grows ----------
-  const roots: Strip[] = [];
-  const nRoots = Math.round(lerp(T.rootsYoung, T.rootsMature, m));
-  for (let i = 0; i < nRoots; i++) {
-    const rr = rng(0x2007 + i * 131);
-    const side = i % 2 === 0 ? -1 : 1;
-    // From the trunk's foot, spread across its width; fixed length and thickness.
-    let x = side * baseW * (0.18 + 0.3 * ((i >> 1) / Math.max(1, nRoots / 2)) + rr() * 0.08);
-    let y = -6 - rr() * 8;
-    let a = -(18 + rr() * 22);
-    const len = lerp(T.rootLengthMin, T.rootLengthMax, rr());
-    const t0 = Math.min(T.rootMaxThickness, baseW * 0.34);
-    const N = 10;
-    const pts: SpinePoint[] = [];
-    for (let j = 0; j <= N; j++) {
-      if (j > 0) {
-        a = lerp(a, -4 + rr() * 6, 0.25);
-        x += side * Math.cos(a * DEG) * (len / N);
-        y += -Math.sin(a * DEG) * (len / N);
-      }
-      pts.push({ x, y: Math.min(y, 10), t: lerp(t0, 2.5, j / N), h: screenAngle(a, side) });
-    }
-    roots.push({ kind: 'root', variant: 1 + (i % art.segmentVariants), depth: -1, points: pts, flip: side < 0, branchId: '', entryId: '' });
-  }
-  // The ground patch widens with the tree; its grass tufts are sprites of a fixed size.
-  const G = cfg.ground;
-  const groundW = Math.max(G.minWidth, baseW * G.widthPerTrunk);
-  const grass: SpriteGeom[] = [];
-  {
-    const gr = rng(0x96a55);
-    const n = Math.floor(groundW / G.tuftEvery);
-    for (let i = 0; i < n; i++) {
-      const side = i % 2 ? 1 : -1;
-      const x = side * (baseW * 0.55 + Math.pow(gr(), 1.2) * (groundW * 0.44 - baseW * 0.55));
-      grass.push({
-        x,
-        y: 4 + gr() * 16,
-        angle: (gr() - 0.5) * 0.2,
-        size: lerp(G.tuftSizeMin, G.tuftSizeMax, gr()),
-        variant: 1 + Math.floor(gr() * art.grassVariants),
-      });
     }
   }
 

@@ -69,28 +69,3 @@ test('a hidden name shows when its branch is tapped (others make way)', () => {
   // And it can be tapped to open.
   assert.equal(labelAt(again, cam, FS, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2), hidden.id);
 });
-
-for (const n of [600, 2000]) {
-  test(`labels on the ${n}-path whole-tree view: spread, 12+ points inside the edges, never touching`, () => {
-    const { layout, dots, cam } = setup(n, 0.06);
-    // Centre the crown like the whole-tree view does.
-    const tb = layout.treeBounds;
-    cam.tx = 195 - ((tb.minX + tb.maxX) / 2) * cam.s;
-    cam.ty = 400 - ((tb.minY + tb.maxY) / 2) * cam.s;
-    const labels = placeLabels({ layout, dots, cam, view, measure, fontSize: FS, max: 10, pad: 4, edge: 14, crowdRadius: 120, crowdMax: 2 });
-    assert.ok(labels.length > 3, 'names show');
-    const rs = labels.map((l) => rect(l, cam));
-    for (const r of rs) assert.ok(r.x0 >= 12 && r.x1 <= view.w - 12 && r.y0 >= view.top && r.y1 <= view.h - view.bottom, 'inside the edges');
-    for (let i = 0; i < rs.length; i++) {
-      let near = 0;
-      for (let j = 0; j < rs.length; j++) {
-        if (i === j) continue;
-        const a = rs[i];
-        const b = rs[j];
-        assert.ok(a.x1 + 4 <= b.x0 || b.x1 + 4 <= a.x0 || a.y1 + 4 <= b.y0 || b.y1 + 4 <= a.y0, 'not touching');
-        if (Math.hypot((a.x0 + a.x1) / 2 - (b.x0 + b.x1) / 2, (a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2) < 120) near++;
-      }
-      assert.ok(near + 1 <= 2, 'at most two names near the same spot');
-    }
-  });
-}

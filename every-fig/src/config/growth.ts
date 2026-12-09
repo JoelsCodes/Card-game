@@ -24,10 +24,6 @@ export const GROWTH = {
      */
     firstSlot: 120,
     slotStep: 40,
-    /** The trunk stops getting taller after this many own paths (about 830 high). Later paths grow off the crown. */
-    capSlots: 16,
-    /** Fixed trunk size used to scale the trunk-phase branches (so a branch's size never changes later). */
-    scaleGrown: 0.17,
     leader: 110,
     /**
      * Soft cap: base width = maxWidth - (maxWidth - minWidth) * e^(-paths / widthTau): quick while
@@ -65,20 +61,6 @@ export const GROWTH = {
     crownLeadAngle: 80,
     crownSideAngle: 46,
     crownTipWidth: 8,
-    /**
-     * Crown phase: each later path aims at its own spot in a dome (a spiral, wider than tall) and
-     * grows from existing wood about hostDist from it, at least hostGap from other starts. Area of
-     * dome per path sets how full it is; the aspect makes it wide (x) and low (y).
-     */
-    crownAreaPerPath: 3100,
-    crownAspectX: 1.3,
-    crownAspectY: 0.8,
-    hostDist: 300,
-    hostGap: 45,
-    /** Crown branches: length x, leafiness distance, droop. About as long as the lower trunk branches. */
-    crownBranchLen: 1.3,
-    crownBranchDist: 200,
-    crownDroop: 0.8,
     /** Width of the trunk's fine top. */
     leaderTipWidth: 7,
     /** Branches off the trunk wander this fraction of a free branch's wave, so neighbours never cross. */
@@ -234,8 +216,8 @@ export const GROWTH = {
      * drops this share of the leaf clumps (never below densityMin). The first tip clump always stays.
      */
     densityFrom: 20,
-    densityPerDoubling: 0.22,
-    densityMin: 0.2,
+    densityPerDoubling: 0.18,
+    densityMin: 0.4,
   },
 
   ground: {
@@ -253,11 +235,10 @@ export const GROWTH = {
     minScale: 0.03,
     maxScale: 1.8,
     /**
-     * "Whole tree" fits the crown's width, but never zooms out further than this (the far-view
-     * leaf clusters stay readable). A tree too big to fit at this scale opens with its ground just
-     * above the buttons, its crown wider than the screen, and is panned.
+     * "Whole tree" never zooms out further than this (leaves stay about 7 points on screen). A tree
+     * too big to fit at this scale opens with its ground just above the buttons and is panned.
      */
-    wholeMinScale: 0.06,
+    wholeMinScale: 0.03,
     /**
      * The tree is drawn at one fixed scale (tree points to screen points) at every size: leaves,
      * grass and roots stay the same size on screen and only the tree itself grows. The view opens
@@ -270,11 +251,6 @@ export const GROWTH = {
     margin: 140,
     /** Path names never look smaller on screen than this fraction of their size at 100%. */
     labelMinScreenScale: 0.85,
-    /** Below these zooms leaves are drawn bigger and fewer (levels 1 and 2), so the crown reads green from afar. */
-    lodNear: 0.24,
-    lodFar: 0.12,
-    /** Names spread out: at most two within this many screen points of each other; the rest show when tapped. */
-    labelCrowdRadius: 120,
     /** At most this many path names show at once (newest growth first); tap a branch to see its name. */
     maxLabels: 10,
     /** The view opens with the newest growth this far down the screen (fraction of its height). */
