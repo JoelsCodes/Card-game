@@ -18,25 +18,77 @@ export const GROWTH = {
 
   trunk: {
     /**
-     * Where the trunk splits into its main limbs: forkRatio x the crown's height above it (at
-     * least forkBase), plus forkPerPath for every path and forkPerEntry for every entry. No cap.
+     * Trunk first: own path number k (oldest first) sprouts from the trunk at height
+     * firstSlot + k * slotStep, sides alternating, so branches on the same side are 2 * slotStep
+     * apart. The trunk reaches `leader` above the newest path and grows taller with each new one.
      */
-    forkBase: 110,
-    forkPerPath: 1,
-    forkPerEntry: 0.3,
-    /** The trunk below the fork is this times the crown's height above it (0.5: the split is a third of the way up). */
-    forkRatio: 0.5,
-    /** Paths made before the split (old trees) sprout no lower than this. */
-    groundClearance: 70,
-    /** At the split the trunk is still at least this fraction of its base width. */
-    topFraction: 0.5,
-    /** Base width for a new tree and at maturity (more branches = thicker). */
+    firstSlot: 120,
+    slotStep: 40,
+    /** The trunk stops getting taller after this many own paths (about 830 high). Later paths grow off the crown. */
+    capSlots: 16,
+    /** Fixed trunk size used to scale the trunk-phase branches (so a branch's size never changes later). */
+    scaleGrown: 0.17,
+    leader: 110,
+    /**
+     * Soft cap: base width = maxWidth - (maxWidth - minWidth) * e^(-paths / widthTau): quick while
+     * young, slower later, levelling off at maxWidth (about half the screen width in the close-up).
+     */
+    maxWidth: 420,
+    widthTau: 98,
+    /** Branches start this fraction of the way to the trunk's outer edge (just under 1: a hair inside the bark, no gap). */
+    barkInset: 0.97,
+    /** At its top the trunk is still this fraction of its base width (where it splits into the crown). */
+    crownFraction: 0.24,
+    /** Shape of the narrowing (1 = straight taper). */
+    taperCurve: 1,
+    /**
+     * Branch size by height (0 = bottom, 1 = top): length x from 1 + lengthBoost (bottom of a fully
+     * grown tree) to topScale (top), thickness x from 1 + thickBoost to topThick. The boosts scale
+     * with the trunk's width, so a young tree's branches stay modest.
+     */
+    topScale: 0.8,
+    lengthBoost: 4,
+    topThick: 0.85,
+    thickBoost: 1.3,
+    scaleCurve: 0.8,
+    /** First direction, degrees above outward-horizontal: low branches flatter, high ones steeper, each varying by +-angleSpread. */
+    lowAngle: 14,
+    highAngle: 52,
+    angleSpread: 14,
+    /** How fast that variation cycles up the trunk (radians per path: about one cycle every 70 paths). */
+    angleWave: 0.13,
+    /** Degrees a low branch droops per entry (less higher up): a slight arch. */
+    droop: 2,
+    /** The crown: main limbs where the trunk splits (length, how much it grows with the tree, angles, tip width). */
+    crownLength: 220,
+    crownLengthBoost: 260,
+    crownLeadAngle: 80,
+    crownSideAngle: 46,
+    crownTipWidth: 8,
+    /**
+     * Crown phase: each later path aims at its own spot in a dome (a spiral, wider than tall) and
+     * grows from existing wood about hostDist from it, at least hostGap from other starts. Area of
+     * dome per path sets how full it is; the aspect makes it wide (x) and low (y).
+     */
+    crownAreaPerPath: 3100,
+    crownAspectX: 1.3,
+    crownAspectY: 0.8,
+    hostDist: 300,
+    hostGap: 45,
+    /** Crown branches: length x, leafiness distance, droop. About as long as the lower trunk branches. */
+    crownBranchLen: 1.3,
+    crownBranchDist: 200,
+    crownDroop: 0.8,
+    /** Width of the trunk's fine top. */
+    leaderTipWidth: 7,
+    /** Branches off the trunk wander this fraction of a free branch's wave, so neighbours never cross. */
+    branchWave: 0.55,
+    /** Leafiness counts distance along the wood from here at a branch's base (leaves thin near the trunk). */
+    branchStartDist: 40,
+    /** Base width of a brand-new tree. */
     minWidth: 26,
-    matureWidth: 130,
     /** Branch count (all branches, forks included) at which the tree looks mature. */
     matureBranches: 30,
-    /** Past maturity the trunk keeps thickening, no cap: + matureWidth * this * ((n - mature) / mature) ^ 0.8 */
-    widthGrowthAfterMature: 0.5,
     /** The trunk is also always at least this times the combined thickness of the limbs it carries. */
     pipeFactor: 1.1,
     /** Which trunk image to use: the stage index is the last threshold <= branch count. */
@@ -177,6 +229,13 @@ export const GROWTH = {
     /** Size of one leaf clump: branch attach points stay at least attachGap clumps apart. */
     clumpSize: 44,
     attachGap: 1.5,
+    /**
+     * Fewer leaves as the tree grows: from densityFrom paths on, each doubling of the path count
+     * drops this share of the leaf clumps (never below densityMin). The first tip clump always stays.
+     */
+    densityFrom: 20,
+    densityPerDoubling: 0.22,
+    densityMin: 0.2,
   },
 
   ground: {
@@ -194,10 +253,11 @@ export const GROWTH = {
     minScale: 0.03,
     maxScale: 1.8,
     /**
-     * "Whole tree" never zooms out further than this (leaves stay about 7 points on screen). A tree
-     * too big to fit at this scale opens with its ground just above the buttons and is panned.
+     * "Whole tree" fits the crown's width, but never zooms out further than this (the far-view
+     * leaf clusters stay readable). A tree too big to fit at this scale opens with its ground just
+     * above the buttons, its crown wider than the screen, and is panned.
      */
-    wholeMinScale: 0.16,
+    wholeMinScale: 0.06,
     /**
      * The tree is drawn at one fixed scale (tree points to screen points) at every size: leaves,
      * grass and roots stay the same size on screen and only the tree itself grows. The view opens
@@ -210,6 +270,15 @@ export const GROWTH = {
     margin: 140,
     /** Path names never look smaller on screen than this fraction of their size at 100%. */
     labelMinScreenScale: 0.85,
+    /** Below these zooms leaves are drawn bigger and fewer (levels 1 and 2), so the crown reads green from afar. */
+    lodNear: 0.24,
+    lodFar: 0.12,
+    /** Names spread out: at most two within this many screen points of each other; the rest show when tapped. */
+    labelCrowdRadius: 120,
+    /** At most this many path names show at once (newest growth first); tap a branch to see its name. */
+    maxLabels: 10,
+    /** The view opens with the newest growth this far down the screen (fraction of its height). */
+    newestFromTop: 0.4,
     /** Labels keep this much empty space around them (screen points) from other labels and wood. */
     labelPadding: 4,
     /** Screen area labels must stay inside: room for the header above and the + button below. */

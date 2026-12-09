@@ -5,26 +5,22 @@
  * World coordinates: the trunk base is at (0, 0); y grows downward like the
  * screen, so the tree grows into negative y.
  *
- * Structure (an oak or fig shape)
- * - The trunk is thick and keeps thickening. About a third of the way up it splits (the fork)
- *   into 2-4 MAIN LIMBS that angle outward and lengthen with every path and entry, so the crown
- *   spreads wide. Later SIDE LIMBS grow from the main limbs (see placement.ts). Limbs are
- *   structure only: no entries, no label, not tappable.
- * - BRANCHES: every path is a branch. It sprouts from its stored point along its limb (or the
- *   trunk, for paths made before the trunk split), at its stored angle.
+ * Structure (trunk first)
+ * - The trunk grows taller with every path. Each own path is a side branch of the trunk: path k
+ *   (oldest first) sprouts at its own slot, firstSlot + k * slotStep up, sides alternating, so the
+ *   oldest paths are the lowest branches and the newest grow highest, never crowding each other.
  * - FORKS: a sub-path grows as a fork off its parent path. Nothing else splits a branch.
- * - Each entry is one curved segment. Branches wander in slow waves and many end in a curl.
- * - The tree gets taller and wider with every path and entry: the fork rises (the trunk grows)
- *   and the main limbs lengthen. Sizes are in fixed world units: leaves, grass and roots stay the
- *   same size however big the tree gets.
- * - Everything is placed from stored values and creation order, so the tree is drawn the same
- *   way every time, and a time lapse (the same data cut at a moment) replays exactly.
+ * - Each entry is one curved segment. Branches wander in gentle waves and many end in a curl.
+ * - Nothing moves: a branch's place and shape come only from its slot, its stored seed and its own
+ *   entries, so adding paths never changes existing branches, and a time lapse (the same data cut
+ *   at a moment) replays exactly. Sizes are in fixed world units: leaves, grass and roots stay
+ *   the same size however big the tree gets; big trees carry fewer leaves per branch.
  * - Wood thickness follows how much grows beyond each point, so the trunk carries it all.
  * - Nothing withers: no input about time since the last entry is used.
  */
 import { GROWTH, type GrowthConfig } from '../config/growth';
 import type { Branch, EntrySegment, Limb } from '../types';
-import { isMainLimb } from './placement';
+import { firstTrunkSide } from './placement';
 import { hashString, pickVersion, pickWeighted, rng } from './random';
 
 /** One point along a curved piece of wood. */
@@ -72,6 +68,8 @@ export interface BranchGeom {
   bearsFigs: boolean;
   /** Where the branch ends (for gliding the view to it). */
   end: { x: number; y: number };
+  /** When it last grew: its newest entry (or when it was made). Newest growth wins a label first. */
+  grownAt: string;
   label: { x: number; y: number; align: 'left' | 'right' };
 }
 
@@ -115,6 +113,8 @@ export interface TreeLayout {
   /** In drawing order: deepest forks first, branches from the trunk last. */
   branches: BranchGeom[];
   leaves: SpriteGeom[];
+  /** The first this many leaves belong to paths; the rest are the crown's. */
+  pathLeafCount: number;
   /** Background leaf clusters drawn behind the wood. */
   clusters: SpriteGeom[];
   /** Grass tufts on the ground, a fixed size. */
@@ -145,6 +145,10 @@ const SECOND_LEAF_SHARE = 18;
 /** Figs are drawn this many times the size of a mid-sized leaf. */
 const FIG_TO_LEAF = 1.2;
 
+const smooth01 = (v: number) => {
+  const c = Math.min(1, Math.max(0, v));
+  return c * c * (3 - 2 * c);
+};
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -155,16 +159,14 @@ export function maturity(n: number, cfg: GrowthConfig = GROWTH): number {
   return clamp(n / cfg.trunk.matureBranches, 0, 1);
 }
 
-/** Trunk width from branch count alone: thickens with each branch, mature at 30, then keeps going. */
+/**
+ * Trunk width from branch count alone: thickens quickly while the tree is young, slows as paths are
+ * added and levels off toward maxWidth (about half a phone screen in the close-up), so it never
+ * swallows the branches. Always growing, never past the cap.
+ */
 export function trunkWidth(n: number, cfg: GrowthConfig = GROWTH): number {
   const t = cfg.trunk;
-  const eased = 1 - Math.pow(1 - maturity(n, cfg), 1.4);
-  const young = t.minWidth + (t.matureWidth - t.minWidth) * eased;
-  const extra =
-    n > t.matureBranches
-      ? t.matureWidth * t.widthGrowthAfterMature * Math.pow((n - t.matureBranches) / t.matureBranches, 0.8)
-      : 0;
-  return young + extra;
+  return t.maxWidth - (t.maxWidth - t.minWidth) * Math.exp(-Math.max(0, n) / t.widthTau);
 }
 
 export function trunkStage(n: number, stages: number, cfg: GrowthConfig = GROWTH): number {
@@ -200,27 +202,10 @@ export interface TreeInput {
   segments: EntrySegment[];
 }
 
-/** Point at arc distance d along a polyline (clamped to its ends), with heading and thickness. */
-function pointAt(pts: SpinePoint[], d: number): SpinePoint {
-  let acc = 0;
-  for (let j = 1; j < pts.length; j++) {
-    const a = pts[j - 1];
-    const b = pts[j];
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (acc + len >= d || j === pts.length - 1) {
-      const f = len > 0 ? clamp((d - acc) / len, 0, 1) : 0;
-      return { x: lerp(a.x, b.x, f), y: lerp(a.y, b.y, f), t: lerp(a.t, b.t, f), h: b.h };
-    }
-    acc += len;
-  }
-  return pts[0];
-}
-
 export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = GROWTH): TreeLayout {
   const T = cfg.trunk;
   const B = cfg.branch;
   const F = cfg.foliage;
-  const LC = cfg.limb;
   const branchesIn = tree.branches;
   const segmentsIn = tree.segments;
 
@@ -274,341 +259,82 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
     sizeMemo.set(id, s);
     return s;
   };
-  const thick = (remaining: number) => B.tipThickness + B.thicknessPerSqrtEntry * Math.sqrt(Math.max(0, remaining));
+  const thickAt = (remaining: number) => B.tipThickness + B.thicknessPerSqrtEntry * Math.sqrt(Math.max(0, remaining));
 
-  // Stand-ins for placement fields missing on old rows, from the path's own seed.
+  // A path's own placement randomness, from its stored seed.
   const placeRand = (b: Branch) => rng(b.layoutSeed ^ hashString(b.id + ':place'));
-  const angleOf = (b: Branch) => b.angle ?? lerp(B.angleMin, B.angleMax, placeRand(b)());
-  const attachOf = (b: Branch) => {
-    if (b.attachT !== null && b.attachT !== undefined) return clamp(b.attachT, 0, 1);
-    const r = placeRand(b);
-    r();
-    return r();
-  };
 
-  // ---- Timeline: the trunk's height at any moment ------------------------------------------
   const nAll = branches.length;
   const m = maturity(nAll, cfg);
-  const pathTimes = branches.map((b) => b.createdAt).sort();
-  const entryTimes = segmentsIn
-    .filter((s) => byId.has(s.branchId))
-    .map((s) => s.createdAt)
-    .sort();
-  const before = (list: string[], iso: string) => {
-    let lo = 0;
-    let hi = list.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (list[mid] < iso) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
   const swayX = (y: number) => {
     const env = clamp(-y / 300, 0, 1); // the base stays planted
     return T.swayAmplitude * env * Math.sin((-y / T.swayWavelength) * TAU + 0.8);
   };
-  /** Minimum distance between branch attach points: about 1.5 leaf clumps. */
-  const gap = F.clumpSize * F.attachGap;
-  /**
-   * Takes the first free spot at or beyond `want` (at least `gap` from every spot already taken).
-   * Spots are taken in the order the tree grew, so earlier ones never move; when the wanted spot
-   * is crowded the new one goes further out, and the trunk or limb grows to make room.
-   */
-  const takeSpot = (taken: { d: number; side: number }[], want: number, side: number) => {
-    // Opposite sides of the trunk are apart already: they need only half the gap.
-    const need = (o: number) => (o === side ? gap : gap / 2);
-    let d = want;
-    for (let moved = true; moved; ) {
-      moved = false;
-      for (const t of taken)
-        if (Math.abs(t.d - d) < need(t.side) - 1e-9) {
-          d = t.d + need(t.side);
-          moved = true;
-        }
-    }
-    taken.push({ d, side });
-    return d;
-  };
 
-  // ---- Limbs (structure) and which paths sprout from where ------------------------------------
-  const limbs = [...(tree.limbs ?? [])].sort((a, b) => a.ordinal - b.ordinal || (a.createdAt < b.createdAt ? -1 : 1));
-  const limbIds = new Set(limbs.map((l) => l.id));
-  const onLimb = new Map<string, Branch[]>();
-  const onTrunk: Branch[] = [];
-  for (const b of ownPaths) {
-    if (b.limbId && limbIds.has(b.limbId)) {
-      const list = onLimb.get(b.limbId) ?? [];
-      list.push(b);
-      onLimb.set(b.limbId, list);
-    } else onTrunk.push(b);
-  }
-  // The main limbs the trunk splits into, and side limbs that grow from them. A tree with no
-  // limbs yet (no paths) still ends in one: a young leader.
-  const mains: Limb[] = limbs.filter((l) => isMainLimb(l.userId, l.ordinal, cfg));
-  const sides: Limb[] = limbs.filter((l) => !isMainLimb(l.userId, l.ordinal, cfg));
-  if (!mains.length)
-    mains.push({ id: '', userId: '', ordinal: 0, side: 1, angle: 82, seed: 7, createdAt: '' });
-  // Each side limb grows from a main limb on its side (the one with the fewest side limbs so far).
-  const sidesOn = new Map<string, Limb[]>(mains.map((ml) => [ml.id, []]));
-  for (const sl of sides) {
-    const pool = mains.filter((ml) => ml.side === sl.side);
-    const host = (pool.length ? pool : mains).reduce((a, b) => (sidesOn.get(b.id)!.length < sidesOn.get(a.id)!.length ? b : a));
-    sidesOn.get(host.id)!.push(sl);
-  }
-
-  // ---- The fork: where the trunk splits (about a third of the way up) -------------------------
-  const forkAt = (iso: string | null) => {
-    const np = iso === null ? pathTimes.length : before(pathTimes, iso);
-    const ne = iso === null ? entryTimes.length : before(entryTimes, iso);
-    return T.forkBase + T.forkPerPath * np + T.forkPerEntry * ne;
-  };
-  // Provisional fork height: the crown is laid out from here, then the fork is set (below) so it
-  // sits about a third of the way up the finished tree, and the crown lifted to it.
-  const H0 = forkAt(null);
-  let H = H0;
-  // Paths made before the trunk split (old trees) sprout from the trunk below the fork.
-  const trunkTaken: { d: number; side: number }[] = [];
-  const heightOn = new Map<string, number>();
-  onTrunk.forEach((b, i) => {
-    const side = b.side ?? (i % 2 === 0 ? -1 : 1);
-    const want = T.groundClearance + (forkAt(b.createdAt) - T.groundClearance) * (0.35 + 0.65 * attachOf(b));
-    heightOn.set(b.id, Math.min(H - 20, takeSpot(trunkTaken, want, side)));
-  });
-
+  // ---- Trunk first: every own path is a side branch of the trunk, oldest lowest ----------------
+  // Own path number k (in creation order) sprouts at height firstSlot + k * slotStep, sides
+  // alternating, so the same side repeats only every 2 * slotStep. A new path always takes the next
+  // slot above the newest one and the trunk grows taller to carry it: nothing already on the tree
+  // moves or changes shape. Sub-paths fork off their parent path. Each path's angle comes from its
+  // stored seed. (Limbs and the attach points, sides and angles stored by the old crown rule are
+  // not used.)
+  const s0: -1 | 1 = ownPaths.length ? firstTrunkSide(ownPaths[0].userId) : 1;
   interface Sprout {
     b: Branch;
     x: number;
     y: number;
     side: -1 | 1;
     angle: number;
-    dist: number;
-    trunk?: boolean;
+    /** Height up the trunk, 0..1. */
+    u: number;
   }
-  const sprouts: Sprout[] = [];
-  const limbGeoms: LimbGeom[] = [];
-  /** Legacy paths straight off the trunk: thickness where each joins, and how high. */
-  const trunkLoads: { h: number; t: number }[] = [];
-  const smooth = (v: number) => {
-    const c = clamp(v, 0, 1);
-    return c * c * (3 - 2 * c);
-  };
+  /**
+   * The trunk: up to the newest path, plus a leader above it, where the crown splits off. After
+   * capSlots paths it stops getting taller for good; later paths grow off the crown.
+   */
+  const K0 = T.capSlots;
+  const nOwn = ownPaths.length;
+  const H = T.firstSlot + Math.max(0, Math.min(nOwn, K0) - 1) * T.slotStep + T.leader;
+  const Hcap = T.firstSlot + (K0 - 1) * T.slotStep + T.leader;
 
-  /** Cuts a spine into segment-length pieces (so the wood art tiles) and adds a short tapering tip. */
-  const limbGeom = (limb: Limb, spine: SpinePoint[], length: number, tipAngle: number, main: boolean): LimbGeom => {
-    const per = Math.max(2, Math.round(B.segmentLength / LC.stepLength));
-    const pieces: Strip[] = [];
-    for (let k = 0; k < spine.length - 1; k += per) {
-      pieces.push({
-        kind: 'limb',
-        variant: 1 + ((hashString(limb.id) + k) % art.segmentVariants),
-        depth: main ? -2 : -1,
-        points: spine.slice(k, Math.min(spine.length, k + per + 1)),
-        flip: limb.side < 0,
-        branchId: '',
-        entryId: '',
-      });
-    }
-    const end = spine[spine.length - 1];
-    const tipPts: SpinePoint[] = [end];
-    let tx = end.x;
-    let ty = end.y;
-    for (let j = 1; j <= 3; j++) {
-      const a = tipAngle + j * 8;
-      tx += limb.side * Math.cos(a * DEG) * 14;
-      ty += -Math.sin(a * DEG) * 14;
-      tipPts.push({ x: tx, y: ty, t: end.t, h: screenAngle(a, limb.side) });
-    }
-    return {
-      id: limb.id,
-      side: limb.side,
-      main,
-      spine,
-      pieces,
-      tip: { kind: 'tip', variant: 1, depth: main ? -2 : -1, points: tipPts, flip: limb.side < 0, branchId: '', entryId: '' },
-      length,
-    };
-  };
-  const setThickness = (spine: SpinePoint[], tAt: (d: number) => number) => {
-    let acc = 0;
-    spine.forEach((p, k) => {
-      if (k > 0) acc += Math.hypot(p.x - spine[k - 1].x, p.y - spine[k - 1].y);
-      p.t = tAt(acc);
-    });
-  };
-  /** Pipe model: thickness at distance d = what grows from beyond d. */
-  const pipeBeyond = (dists: number[], loads: number[], d: number) => {
-    let sum = 0;
-    dists.forEach((x, i) => {
-      if (x >= d - 1e-9) sum += loads[i] * loads[i];
-    });
-    return LC.pipeFactor * Math.sqrt(sum);
-  };
+  // ---- Trunk width -------------------------------------------------------------------
+  // Thick at the base (trunkWidth: soft cap), narrowing steadily to crownW at the top, where it
+  // splits into the crown's main limbs.
+  const baseW = Math.min(T.maxWidth, trunkWidth(nAll, cfg));
+  const topW = Math.max(T.leaderTipWidth, baseW * T.crownFraction);
+  const widthAt = (y: number) => lerp(baseW, topW, Math.pow(clamp(-y / H, 0, 1), T.taperCurve));
 
-  // A main limb's length when something was made on it: grows with every path and entry since it grew.
-  const sinceLimb = (limb: Limb, iso: string | null) => {
-    const p0 = limb.createdAt ? before(pathTimes, limb.createdAt) : 0;
-    const e0 = limb.createdAt ? before(entryTimes, limb.createdAt) : 0;
-    const p1 = iso === null ? pathTimes.length : before(pathTimes, iso);
-    const e1 = iso === null ? entryTimes.length : before(entryTimes, iso);
-    return { paths: Math.max(0, p1 - p0), entries: Math.max(0, e1 - e0) };
-  };
-  /** Length when `own` paths and side limbs had grown from it: mostly from what it carries, a little from the whole tree. */
-  const mainLenAt = (limb: Limb, iso: string | null, own: number) => {
-    const g = sinceLimb(limb, iso);
-    return LC.mainBaseLength + LC.mainLengthPerOwn * own + LC.mainLengthPerPath * g.paths + LC.mainLengthPerEntry * g.entries;
-  };
+  // Branch size by height: lower (older) branches are longer and thicker, in proportion to how
+  // grown the trunk is (so a young tree has no giants and an old one's branches are never twigs).
+  // Frozen at a fixed trunk (not the tree's current size) so a branch's size never changes later.
+  const grownUp = T.scaleGrown;
+  const grownCap = Math.min(T.maxWidth, trunkWidth(Math.min(nAll, K0), cfg)) / T.maxWidth;
+  const lenMult = (u: number) => lerp(T.topScale, 1 + T.lengthBoost * grownUp, Math.pow(1 - u, T.scaleCurve));
+  const thickMult = (u: number) => lerp(T.topThick, 1 + T.thickBoost * grownUp, Math.pow(1 - u, T.scaleCurve));
 
-  // The lead: the most upright main limb, drawn as one piece of wood with the trunk (no seam).
-  const lead = mains.reduce((a, b) => (b.angle > a.angle ? b : a));
-  const forkX = swayX(-H);
-  const mainGeoms: { limb: Limb; geom: LimbGeom; dists: number[]; loads: number[] }[] = [];
-
-  for (const ml of mains) {
-    const paths = onLimb.get(ml.id) ?? [];
-    const subs = sidesOn.get(ml.id) ?? [];
-    // Spots along it, in the order things grew: paths and side limbs.
-    const items = [
-      ...paths.map((b) => ({ kind: 'path' as const, b, at: b.createdAt, id: b.id })),
-      ...subs.map((sl) => ({ kind: 'limb' as const, sl, at: sl.createdAt, id: sl.id })),
-    ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
-    const taken: { d: number; side: number }[] = [];
-    const distOf = new Map<string, number>();
-    for (const [k, it] of items.entries()) {
-      const len = mainLenAt(ml, it.at, k + 1);
-      const f =
-        it.kind === 'path'
-          ? Math.max(attachOf(it.b), LC.mainAttachMin)
-          : lerp(LC.sideAtMin, LC.sideAtMax, rng(it.sl.seed ^ 0x51de)());
-      distOf.set(it.id, takeSpot(taken, f * len, 0));
-    }
-    const length = Math.max(mainLenAt(ml, null, items.length), ...[...distOf.values()].map((d) => d + LC.tipRoom));
-    // The center line: fixed-length steps from the fork, steeper at first, spreading out further
-    // along, with a gentle seeded wave. A longer limb only adds to its end.
-    const r = rng(ml.seed ^ hashString(ml.id + ':main'));
-    const phase = r() * TAU;
-    const freq = 0.22 + r() * 0.15;
-    const isLead = ml === lead;
-    const y0 = isLead ? -H : -H + Math.min(40, H * 0.12);
-    let x = isLead ? forkX : swayX(y0);
-    let y = y0;
-    const angleAt = (d: number) =>
-      clamp(
-        ml.angle + LC.mainLift * (1 - smooth(d / 220)) - LC.mainSpread * smooth(d / LC.mainSpreadOver) + LC.wave * Math.sin((d / LC.stepLength) * freq + phase) * smooth(d / 160),
-        8,
-        86,
-      );
-    const spine: SpinePoint[] = [{ x, y, t: 0, h: screenAngle(angleAt(0), ml.side) }];
-    const steps = Math.ceil(length / LC.stepLength);
-    for (let k = 1; k <= steps; k++) {
-      const d0 = (k - 1) * LC.stepLength;
-      const len = Math.min(LC.stepLength, length - d0);
-      const a = angleAt(d0 + len / 2);
-      x += ml.side * Math.cos(a * DEG) * len;
-      y += -Math.sin(a * DEG) * len;
-      spine.push({ x, y, t: 0, h: screenAngle(angleAt(d0 + len), ml.side) });
-    }
-    const geom = limbGeom(ml, spine, length, angleAt(length), true);
-    const dists: number[] = [];
-    const loads: number[] = [];
-    paths.forEach((b) => {
-      const d = distOf.get(b.id)!;
-      dists.push(d);
-      loads.push(thick(subtree(b.id)));
-      const p = pointAt(spine, d);
-      sprouts.push({ b, x: p.x, y: p.y, side: b.side ?? ml.side, angle: angleOf(b), dist: d + 160 });
-    });
-    mainGeoms.push({ limb: ml, geom, dists, loads });
-
-    // Side limbs growing from it.
-    for (const sl of subs) {
-      const sp = onLimb.get(sl.id) ?? [];
-      const at = distOf.get(sl.id)!;
-      const pathsBy = (iso: string) => before(pathTimes, iso) - before(pathTimes, sl.createdAt);
-      const lenAt = (i: number, iso: string) => LC.baseLength + LC.lengthPerPath * i + LC.lengthPerTreePath * Math.max(0, pathsBy(iso));
-      const stk: { d: number; side: number }[] = [];
-      const sd = sp.map((b, i) => takeSpot(stk, Math.max(attachOf(b), LC.attachMin) * lenAt(i, b.createdAt), 0));
-      const slen = Math.max(
-        LC.baseLength + LC.lengthPerPath * sp.length + LC.lengthPerTreePath * (pathTimes.length - before(pathTimes, sl.createdAt)),
-        ...sd.map((d) => d + LC.tipRoom),
-      );
-      const sloads = sp.map((b) => thick(subtree(b.id)));
-      const sr = rng(sl.seed ^ hashString(sl.id));
-      const sph = sr() * TAU;
-      const sfreq = 0.25 + sr() * 0.2;
-      const p0 = pointAt(spine, at);
-      let sx = p0.x;
-      let sy = p0.y;
-      const sspine: SpinePoint[] = [{ x: sx, y: sy, t: 0, h: screenAngle(sl.angle, sl.side) }];
-      const ssteps = Math.ceil(slen / LC.stepLength);
-      for (let k = 1; k <= ssteps; k++) {
-        const a = clamp(sl.angle + LC.wave * Math.sin(k * sfreq + sph), 5, 85);
-        const len = Math.min(LC.stepLength, slen - (k - 1) * LC.stepLength);
-        sx += sl.side * Math.cos(a * DEG) * len;
-        sy += -Math.sin(a * DEG) * len;
-        sspine.push({ x: sx, y: sy, t: 0, h: screenAngle(a, sl.side) });
-      }
-      setThickness(sspine, (d) => LC.tipThickness + LC.baseExtra * (1 - d / slen) + pipeBeyond(sd, sloads, d));
-      limbGeoms.push(limbGeom(sl, sspine, slen, sl.angle + LC.wave * Math.sin((ssteps + 1) * sfreq + sph), false));
-      dists.push(at);
-      loads.push(sspine[0].t);
-      sp.forEach((b, i) => {
-        const p = pointAt(sspine, sd[i]);
-        sprouts.push({ b, x: p.x, y: p.y, side: b.side ?? sl.side, angle: angleOf(b), dist: at + sd[i] + 160 });
-      });
-    }
-  }
-  // Main limb thickness (now that the side limbs on them are known); the fork's width follows.
-  let forkSum = 0;
-  let thickestMain = 0;
-  for (const mg of mainGeoms) {
-    const L = mg.geom.length;
-    setThickness(mg.geom.spine, (d) => LC.mainTipThickness + LC.mainBaseExtra * (0.4 + 0.6 * m) * (1 - d / L) + pipeBeyond(mg.dists, mg.loads, d));
-    forkSum += mg.geom.spine[0].t ** 2;
-    thickestMain = Math.max(thickestMain, mg.geom.spine[0].t);
-  }
-  // Never thinner at the fork than any limb it splits into (no ledge).
-  const forkW = Math.max(LC.forkPipeFactor * Math.sqrt(forkSum), thickestMain);
-
-  onTrunk.forEach((b, i) => {
-    const y = -heightOn.get(b.id)!;
-    const side: -1 | 1 = b.side ?? (i % 2 === 0 ? -1 : 1);
-    sprouts.push({ b, x: swayX(y), y, side, angle: angleOf(b), dist: 0, trunk: true });
-    trunkLoads.push({ h: -y, t: thick(subtree(b.id)) });
+  // Each branch starts at the bark: the trunk's outer edge on its side, at its slot, and grows out.
+  // The edge is where the bark was when the path was made (from the path count then, not now), so
+  // it never moves as paths are added; the trunk, which draws over its branches, thickens around it.
+  const sprouts: Sprout[] = ownPaths.slice(0, K0).map((b, k) => {
+    const h = T.firstSlot + k * T.slotStep;
+    const y = -h;
+    const side = (k % 2 === 0 ? s0 : -s0) as -1 | 1;
+    const Hk = h + T.leader;
+    const edge = lerp(Math.min(T.maxWidth, trunkWidth(k + 1, cfg)), T.leaderTipWidth, Math.pow(h / Hk, 0.75)) / 2;
+    // Angle: flatter low down (the lower limbs spread wide), steeper higher up, each with its own
+    // seeded variation; they also droop a little more the lower they are (see grow).
+    const u = h / Hcap;
+    const pr = placeRand(b);
+    // Mostly a slow wave up the trunk (so neighbours on a side stay roughly parallel and don't
+    // cross), with a little of the path's own seed on top.
+    const wave = Math.sin(k * T.angleWave + (hashString(ownPaths[0].userId + ':ang') % 628) / 100);
+    const angle = lerp(T.lowAngle, T.highAngle, u) + T.angleSpread * (0.8 * wave + 0.9 * (pr() - 0.5));
+    return { b, x: swayX(y) + side * edge * T.barkInset, y, side, angle, u };
   });
 
-  // ---- Trunk -----------------------------------------------------------------------
-  // Thick at the base (and thicker with every branch, no cap), narrowing to the fork, where it is
-  // as thick as the main limbs it splits into need.
-  // Each legacy path's share fades out smoothly above where it joins, so there's no ledge.
-  const pipeAbove = (h: number) => {
-    let sum = 0;
-    for (const l of trunkLoads) {
-      const d = h - l.h;
-      const D = l.t * 2.5 + 40;
-      const w = d <= 0 ? 1 : d >= D ? 0 : 1 - (3 * (d / D) ** 2 - 2 * (d / D) ** 3);
-      sum += l.t * l.t * w;
-    }
-    return T.pipeFactor * Math.sqrt(sum);
-  };
-  const baseW = Math.max(trunkWidth(nAll, cfg), forkW * 1.3, pipeAbove(-Infinity));
-  const topW = Math.max(baseW * T.topFraction, forkW);
-  const widthAt = (y: number) => {
-    const h = Math.max(0, -y);
-    return Math.max(topW, baseW * Math.pow(1 - clamp(h / H, 0, 1) * (1 - topW / baseW), 1.25), pipeAbove(h));
-  };
-  // The lead limb leaves the fork as thick as the trunk there and narrows into its own width.
-  {
-    const ls = mainGeoms.find((g) => g.limb === lead)!.geom.spine;
-    const over = Math.max(60, topW * 2.2);
-    let acc = 0;
-    ls.forEach((p, k) => {
-      if (k > 0) acc += Math.hypot(p.x - ls[k - 1].x, p.y - ls[k - 1].y);
-      p.t = Math.max(p.t, lerp(topW, p.t, smooth(acc / over)));
-    });
-  }
-  // Main limbs go after the side limbs in the list: drawn over them (and under the trunk).
-  for (const mg of mainGeoms) limbGeoms.push(mg.geom);
+  // Fewer leaves per branch as the tree grows, so the wood stays visible and figs stand out.
+  // Each leaf clump keeps or drops by its own hash, so leaves thin out without the rest shifting.
+  const density = clamp(1 - F.densityPerDoubling * Math.log2(Math.max(1, nAll / F.densityFrom)), F.densityMin, 1);
 
   const out: BranchGeom[] = [];
   const leaves: SpriteGeom[] = [];
@@ -628,19 +354,23 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
     const second = art.leafVariants > 1 ? pickWeighted(leafWeights, [main], seed, 0x1eaf0002) : main;
     return [main, second];
   };
-  const clump = (p: SpinePoint, r: () => number, scale: number, seed: number, key: number) => {
+  /** Whether a leaf clump (or cluster) shows at this tree size: by its own hash, see `density`. */
+  const shows = (seed: number, key: number) => pickVersion(1000, seed, 0xde45, key) <= density * 1000;
+  const clump = (p: SpinePoint, r: () => number, scale: number, seed: number, key: number, always = false) => {
     const [mainLeaf, secondLeaf] = leafPair(seed);
+    const show = always || shows(seed, key);
     const n = F.leavesPerClump[0] + Math.floor(r() * (F.leavesPerClump[1] - F.leavesPerClump[0] + 1));
     for (let j = 0; j < n; j++) {
       const sideOf = j % 2 ? -1 : 1;
       const along = (r() - 0.5) * F.clumpSize * 0.5;
-      leaves.push({
+      const leaf: SpriteGeom = {
         x: p.x + Math.cos(p.h) * along - Math.sin(p.h) * sideOf * p.t * 0.45,
         y: p.y + Math.sin(p.h) * along + Math.cos(p.h) * sideOf * p.t * 0.45,
         angle: p.h + sideOf * (0.55 + r() * 0.85),
         size: lerp(F.leafSizeMin, F.leafSizeMax, r()) * scale,
         variant: pickVersion(100, seed, key, j) <= SECOND_LEAF_SHARE ? secondLeaf : mainLeaf,
-      });
+      };
+      if (show) leaves.push(leaf);
       r(); // the draw that used to pick the drawing: kept so every later draw (and the layout) is unchanged
     }
   };
@@ -654,9 +384,13 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
     side: -1 | 1,
     depth: number,
     dist0: number,
+    waveScale: number,
+    sc: { len: number; thick: number; droop: number },
   ): BranchGeom[] => {
+    const thick = (remaining: number) => thickAt(remaining) * sc.thick;
     const r = rng(br.layoutSeed ^ hashString(br.id));
-    const amp = lerp(B.waveMin, B.waveMax, r());
+    // Branches off the trunk wander less (waveScale), so neighbours never cross; forks follow suit.
+    const amp = lerp(B.waveMin, B.waveMax, r()) * waveScale;
     const freq = 0.55 + r() * 0.5;
     const phase = r() * TAU;
     const es = ents(br.id);
@@ -672,11 +406,11 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
     const ends: { x: number; y: number; a: number; t: number; dist: number }[] = [];
 
     es.forEach((e, k) => {
-      const target = pref + amp * Math.sin(k * freq + phase);
+      const target = pref + amp * Math.sin(k * freq + phase) - sc.droop * k;
       let aEnd = a + (target - a) * B.pull + e.segmentAngle * 1.6;
       if (y > -60) aEnd = Math.max(aEnd, 25); // never dig into the ground
       aEnd = clamp(aEnd, B.minAngle, B.maxAngle);
-      const len = B.segmentLength * clamp(e.segmentScale, 0.85, 1.15);
+      const len = B.segmentLength * clamp(e.segmentScale, 0.85, 1.15) * sc.len;
       const t0 = thick(remaining(k));
       const t1 = k === es.length - 1 ? thick(0.6) : thick(remaining(k + 1));
       const N = B.subSteps;
@@ -703,17 +437,18 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
       // Leaves along the wood: sparse near the trunk, full on the outer parts.
       const leafy = clamp((dist - 60) / F.leafyAfter, 0.08, 1);
       const lr = rng(hashString(e.id));
-      const clumps = Math.floor(F.clumpsPerSegment * leafy + lr());
+      const clumps = Math.floor(F.clumpsPerSegment * Math.sqrt(sc.len) * leafy + lr());
       for (let j = 0; j < clumps; j++) clump(pts[1 + Math.floor(lr() * N)], lr, 0.8 + 0.2 * leafy, br.layoutSeed, k * 64 + j);
       if (leafy > 0.35 && lr() < F.clusterChance) {
         const p = pts[Math.floor(N / 2)];
-        clusters.push({
+        const cl: SpriteGeom = {
           x: p.x + (lr() - 0.5) * 70,
           y: p.y + (lr() - 0.6) * 70,
           angle: lr() * TAU,
           size: lerp(F.clusterSizeMin, F.clusterSizeMax, lr()),
           variant: 1 + Math.floor(lr() * art.clusterVariants),
-        });
+        };
+        if (shows(br.layoutSeed, 0xc1000000 + k)) clusters.push(cl);
       }
     });
 
@@ -752,7 +487,7 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
       tip = { kind: 'tip', variant: 1, depth, points: pts, flip: side < 0, branchId: br.id, entryId: '' };
       // Clumps of leaves around the tip.
       for (let j = 0; j < F.tipClumps; j++)
-        clump(pts[Math.min(pts.length - 1, Math.floor((pts.length * (j + 1)) / F.tipClumps))], tr, 1, br.layoutSeed, 0x7fff0000 + j);
+        clump(pts[Math.min(pts.length - 1, Math.floor((pts.length * (j + 1)) / F.tipClumps))], tr, 1, br.layoutSeed, 0x7fff0000 + j, j === 0);
     }
 
     // Figs hang from the outer part of the path.
@@ -789,7 +524,7 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
       const offset = c.b.angle ?? (ci % 3 === 1 ? -1 : 1) * lerp(B.forkAngleMin, B.forkAngleMax, kr());
       const ka0 = clamp(at.a + offset, B.minAngle, B.maxAngle);
       const kpref = clamp(lerp(ka0, pref, 0.35) + (kr() - 0.4) * 12, B.minAngle + 10, B.maxAngle - 20);
-      kidGeoms.push(...grow(c.b, at, ka0, kpref, side, depth + 1, at.dist));
+      kidGeoms.push(...grow(c.b, at, ka0, kpref, side, depth + 1, at.dist, waveScale, sc));
     });
 
     const geom: BranchGeom = {
@@ -803,69 +538,211 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
       figs,
       bearsFigs: nFigs > 0,
       end: tip ? tip.points[tip.points.length - 1] : { x, y },
+      grownAt: es.length ? es[es.length - 1].createdAt : br.createdAt,
       label,
     };
     return [...kidGeoms, geom];
   };
 
-  // Paths off limbs first, then (old trees) paths off the trunk below the fork, which stay put.
-  const onTrunkIds = new Set<string>();
-  let crownLeaves = -1;
-  let crownClusters = -1;
-  for (const sp of sprouts) {
-    if (sp.trunk && crownLeaves < 0) {
-      crownLeaves = leaves.length;
-      crownClusters = clusters.length;
+  // ---- The crown: the trunk splits at its top into a few main limbs (one upright, two spreading) ----
+  // Structure only (no entries, no label), with leaves along them. Sized from the trunk, placed at
+  // the top, so they carry on up as the tree gets taller; every path's own branch is untouched.
+  const limbGeoms: LimbGeom[] = [];
+  const topX = swayX(-H);
+  {
+    // Sized from the trunk's width as of the cap (so the limbs stop changing once the trunk stops
+    // growing). Before the cap there are three; at the cap the tree grows its set of 3-5.
+    const reach = T.crownLength + T.crownLengthBoost * grownCap;
+    const nLimbs = nOwn >= K0 ? 3 + (hashString((ownPaths[0]?.userId ?? '') + ':limbs') % 3) : 3;
+    const allSpecs = [
+      { id: 'crown-lead', side: s0, angle: T.crownLeadAngle, len: reach * 1.25, lead: true },
+      { id: 'crown-a', side: -1 as -1 | 1, angle: T.crownSideAngle, len: reach, lead: false },
+      { id: 'crown-b', side: 1 as -1 | 1, angle: T.crownSideAngle + 6, len: reach * 0.9, lead: false },
+      { id: 'crown-c', side: -1 as -1 | 1, angle: T.crownSideAngle + 22, len: reach * 0.8, lead: false },
+      { id: 'crown-d', side: 1 as -1 | 1, angle: T.crownSideAngle - 12, len: reach * 1.1, lead: false },
+    ];
+    const specs = allSpecs.slice(0, nLimbs);
+    for (const sp of specs) {
+      const r = rng(hashString(sp.id + (ownPaths[0]?.userId ?? '')));
+      const phase = r() * TAU;
+      const freq = 0.2 + r() * 0.12;
+      const step = 22;
+      const angleAt = (d: number) => clamp(sp.angle + 8 * Math.sin((d / step) * freq + phase) - 10 * smooth01(d / (sp.len * 1.1)), 12, 88);
+      const y0 = sp.lead ? -H : -H + Math.min(40, topW * 0.5);
+      let x = sp.lead ? topX : swayX(y0);
+      let y = y0;
+      const spine: SpinePoint[] = [{ x, y, t: 0, h: screenAngle(angleAt(0), sp.side) }];
+      const n = Math.ceil(sp.len / step);
+      for (let k = 1; k <= n; k++) {
+        const d0 = (k - 1) * step;
+        const seg = Math.min(step, sp.len - d0);
+        const a = angleAt(d0 + seg / 2);
+        x += sp.side * Math.cos(a * DEG) * seg;
+        y += -Math.sin(a * DEG) * seg;
+        spine.push({ x, y, t: 0, h: screenAngle(angleAt(d0 + seg), sp.side) });
+      }
+      const w0 = sp.lead ? topW : topW * 0.8;
+      let acc = 0;
+      spine.forEach((p, k) => {
+        if (k > 0) acc += Math.hypot(p.x - spine[k - 1].x, p.y - spine[k - 1].y);
+        p.t = lerp(w0, T.crownTipWidth, Math.pow(acc / sp.len, 0.8));
+      });
+      const per = Math.max(2, Math.round(B.segmentLength / step));
+      const pieces: Strip[] = [];
+      for (let k = 0; k < spine.length - 1; k += per)
+        pieces.push({
+          kind: 'limb',
+          variant: 1 + ((hashString(sp.id) + k) % art.segmentVariants),
+          depth: -2,
+          points: spine.slice(k, Math.min(spine.length, k + per + 1)),
+          flip: sp.side < 0,
+          branchId: '',
+          entryId: '',
+        });
+      const end = spine[spine.length - 1];
+      const tipPts: SpinePoint[] = [end];
+      let tx = end.x;
+      let ty = end.y;
+      for (let j = 1; j <= 3; j++) {
+        const a = angleAt(sp.len) + j * 8;
+        tx += sp.side * Math.cos(a * DEG) * 14;
+        ty += -Math.sin(a * DEG) * 14;
+        tipPts.push({ x: tx, y: ty, t: end.t, h: screenAngle(a, sp.side) });
+      }
+      limbGeoms.push({
+        id: sp.id,
+        side: sp.side,
+        main: true,
+        spine,
+        pieces,
+        tip: { kind: 'tip', variant: 1, depth: -2, points: tipPts, flip: sp.side < 0, branchId: '', entryId: '' },
+        length: sp.len,
+      });
+      // Leaves along the limb (a full crown, whatever the tree's size), the most at its end.
+      const cr = rng(hashString(sp.id + ':leaves'));
+      const seed = hashString(sp.id) ^ 0x6c0a;
+      const clumpsN = 4 + Math.round(reach / 120);
+      for (let j = 0; j < clumpsN; j++) clump(spine[Math.min(spine.length - 1, 2 + Math.floor(((spine.length - 3) * (j + 1)) / clumpsN))], cr, 1, seed, j, true);
+      for (let j = 0; j < 3; j++) clump(tipPts[Math.min(tipPts.length - 1, j + 1)], cr, 1, seed, 100 + j, true);
     }
-    const r = rng(sp.b.layoutSeed ^ hashString(sp.b.id + ':start'));
-    const pref = clamp(sp.angle - 4 + (r() - 0.5) * 10, B.minAngle + 10, B.maxAngle - 30);
-    const geoms = grow(sp.b, { x: sp.x, y: sp.y }, sp.angle, pref, sp.side, 0, sp.dist);
-    if (sp.trunk) for (const g of geoms) onTrunkIds.add(g.id);
-    out.push(...geoms);
-  }
-  if (crownLeaves < 0) {
-    crownLeaves = leaves.length;
-    crownClusters = clusters.length;
   }
 
-  // ---- The fork: a third of the way up ------------------------------------------------------
-  // The trunk below the fork is half as tall as the crown above it (plus a little per path and
-  // entry, so the tree always grows), so the split is about a third of the way up at every size.
-  {
-    let top = -H0;
-    for (const l of limbGeoms) for (const p of [...l.spine, ...(l.tip?.points ?? [])]) top = Math.min(top, p.y);
-    for (const br of out) {
-      if (onTrunkIds.has(br.id)) continue;
-      for (const st of br.tip ? [...br.segments, br.tip] : br.segments) for (const p of st.points) top = Math.min(top, p.y);
-    }
-    for (let i = 0; i < crownLeaves; i++) top = Math.min(top, leaves[i].y - leaves[i].size / 2);
-    const crown = -top - H0;
-    const grownBy = H0 - T.forkBase;
-    H = Math.max(T.forkBase, T.forkRatio * crown) + grownBy;
-    const dy = -(H - H0);
-    const dx = swayX(-H) - swayX(-H0);
-    const seen = new Set<object>();
-    const move = (p: { x: number; y: number }) => {
-      if (seen.has(p)) return;
-      seen.add(p);
-      p.x += dx;
-      p.y += dy;
-    };
-    for (const l of limbGeoms) {
-      l.spine.forEach(move);
-      l.tip?.points.forEach(move);
-    }
-    for (const br of out) {
-      if (onTrunkIds.has(br.id)) continue;
-      for (const st of br.segments) st.points.forEach(move);
-      br.tip?.points.forEach(move);
-      br.figs.forEach(move);
-      move(br.end);
-      move(br.label);
-    }
-    for (let i = 0; i < crownLeaves; i++) move(leaves[i]);
-    for (let i = 0; i < crownClusters; i++) move(clusters[i]);
+  // Crown leaves are made first but listed after the paths' (so a path's leaves stay in place).
+  const crownLeavesArr = leaves.splice(0, leaves.length);
+
+  // ---- Crown phase: after the trunk stops, each new path grows off the wood already there ----------
+  // Path k >= capSlots has a fixed target spot in the dome (a spiral over a wide half-ellipse above
+  // the trunk's top: older paths inside and lower, newer further out and up, density fixed so the
+  // dome only gets bigger). It grows from the existing wood point (a limb, or a joint on an older
+  // branch that existed when the path was made) that is about one branch length from its spot, and
+  // aims at it. Only things that existed at the path's creation are looked at, so nothing already
+  // placed moves and a time lapse replays exactly.
+  const entryTime = new Map(segmentsIn.map((e) => [e.id, e.createdAt]));
+  const CELL = 160;
+  interface HostPt {
+    x: number;
+    y: number;
+    side: -1 | 1;
+    born: string;
   }
+  const hostGrid = new Map<string, HostPt[]>();
+  const usedGrid = new Map<string, { x: number; y: number }[]>();
+  const cellOf = (v: number) => Math.floor(v / CELL);
+  const addTo = <Q extends { x: number; y: number }>(g: Map<string, Q[]>, q: Q) => {
+    const key = cellOf(q.x) + ',' + cellOf(q.y);
+    const list = g.get(key);
+    if (list) list.push(q);
+    else g.set(key, [q]);
+  };
+  const nearUsed = (x: number, y: number) => {
+    for (let cx = cellOf(x - T.hostGap); cx <= cellOf(x + T.hostGap); cx++)
+      for (let cy = cellOf(y - T.hostGap); cy <= cellOf(y + T.hostGap); cy++)
+        for (const u of usedGrid.get(cx + ',' + cy) ?? []) if (Math.hypot(u.x - x, u.y - y) < T.hostGap) return true;
+    return false;
+  };
+  const faceX = (y: number) => swayX(y);
+  const addHostGeoms = (geoms: BranchGeom[]) => {
+    for (const g of geoms) {
+      const bornPath = byId.get(g.id)?.createdAt ?? '';
+      for (const st of g.segments) {
+        const born = [bornPath, entryTime.get(st.entryId) ?? ''].sort()[1];
+        for (let q = 1; q < st.points.length; q++) {
+          const pt = st.points[q];
+          if (pt.y > -H - 20 && Math.abs(pt.x - faceX(pt.y)) < T.maxWidth / 2) continue; // not on the trunk's face
+          addTo(hostGrid, { x: pt.x, y: pt.y, side: g.side, born });
+        }
+      }
+    }
+  };
+  for (const l of limbGeoms)
+    l.spine.slice(5).forEach((pt, q) => {
+      if (q % 2 === 0) addTo(hostGrid, { x: pt.x, y: pt.y, side: l.side, born: '' });
+    });
+
+  const cSlot = Math.sqrt((2 * T.crownAreaPerPath) / (Math.PI * T.crownAspectX * T.crownAspectY));
+  const crownPhase = (hashString((ownPaths[0]?.userId ?? '') + ':crown') % 1000) / 1000;
+  const slotAt = (j: number) => {
+    const f = (j * 0.6180339887 + crownPhase) % 1;
+    const phi = f * Math.PI;
+    const wob = 0.88 + 0.24 * ((hashString('slot' + j) & 1023) / 1023);
+    const r = cSlot * Math.sqrt(j + 2) * wob;
+    return { x: topX + T.crownAspectX * r * Math.cos(phi), y: -H - T.crownAspectY * r * Math.sin(phi) };
+  };
+  const findHost = (S: { x: number; y: number }, born: string): HostPt | null => {
+    let R = T.hostDist * 1.5;
+    for (;;) {
+      let best: HostPt | null = null;
+      let bc = Infinity;
+      for (let cx = cellOf(S.x - R); cx <= cellOf(S.x + R); cx++)
+        for (let cy = cellOf(S.y - R); cy <= cellOf(S.y + R); cy++)
+          for (const p of hostGrid.get(cx + ',' + cy) ?? []) {
+            if (p.born > born) continue;
+            if ((p.x - topX) * (S.x - topX) < 0 && Math.abs(p.x - topX) > 60) continue; // stay on its side
+            let cost = Math.abs(Math.hypot(S.x - p.x, S.y - p.y) - T.hostDist);
+            if (p.y < S.y - 80) cost += 250; // would have to grow downward
+            if (cost < bc && !nearUsed(p.x, p.y)) {
+              bc = cost;
+              best = p;
+            }
+          }
+      if (best || R > 60000) return best;
+      R *= 2;
+    }
+  };
+
+  // Each own path: from its trunk slot (the first capSlots), then off the crown.
+  let crownIdx = 0;
+  ownPaths.forEach((b, k) => {
+    if (k < K0) {
+      const sp = sprouts[k];
+      const r = rng(sp.b.layoutSeed ^ hashString(sp.b.id + ':start'));
+      const pref = clamp(sp.angle + (r() - 0.5) * 8, B.minAngle + 10, B.maxAngle - 30);
+      const geoms = grow(sp.b, { x: sp.x, y: sp.y }, sp.angle, pref, sp.side, 0, T.branchStartDist, T.branchWave, {
+        len: lenMult(sp.u),
+        thick: thickMult(sp.u),
+        droop: T.droop * (1 - sp.u),
+      });
+      out.push(...geoms);
+      addHostGeoms(geoms);
+      return;
+    }
+    const S = slotAt(crownIdx++);
+    const host = findHost(S, b.createdAt) ?? { x: topX, y: -H, side: 1 as -1 | 1, born: '' };
+    addTo(usedGrid, { x: host.x, y: host.y });
+    const dx = S.x - host.x;
+    const side: -1 | 1 = Math.abs(dx) < 30 ? host.side : dx > 0 ? 1 : -1;
+    const pr = placeRand(b);
+    const a0 = clamp((Math.atan2(host.y - S.y, Math.max(40, Math.abs(dx))) / DEG) + (pr() - 0.5) * 16, -8, 76);
+    const geoms = grow(b, { x: host.x, y: host.y }, a0, a0, side, 0, T.crownBranchDist, T.branchWave, {
+      len: T.crownBranchLen,
+      thick: 1,
+      droop: T.crownDroop,
+    });
+    out.push(...geoms);
+    addHostGeoms(geoms);
+  });
+  const crownLeafStart = leaves.length;
+  leaves.push(...crownLeavesArr);
   const spine: SpinePoint[] = [];
   const steps = Math.max(8, Math.ceil(H / 14));
   for (let j = 0; j <= steps; j++) {
@@ -923,6 +800,15 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
     }
   }
 
+  // ---- Nothing across the trunk's face: leaves, clusters and figs whose center is over the trunk are dropped.
+  const onTrunk = (q: { x: number; y: number }) => q.y > -H && q.y < 0 && Math.abs(q.x - swayX(q.y)) < widthAt(q.y) / 2;
+  const keep = <Q extends { x: number; y: number }>(list: Q[]) => list.filter((q) => !onTrunk(q));
+  const visibleLeaves = [...keep(leaves.slice(0, crownLeafStart))];
+  const pathLeafCount = visibleLeaves.length;
+  visibleLeaves.push(...keep(leaves.slice(crownLeafStart)));
+  const visibleClusters = keep(clusters);
+  for (const br of out) br.figs = keep(br.figs);
+
   // ---- Bounds ------------------------------------------------------------------------------
   const bounds: Bounds = { minX: -baseW, maxX: baseW, minY: -H - 60, maxY: 50 };
   const include = (px: number, py: number, pad = 0) => {
@@ -937,7 +823,7 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
   }
   for (const r of roots) for (const p of r.points) include(p.x, p.y, p.t);
   for (const l of limbGeoms) for (const p of [...l.spine, ...(l.tip?.points ?? [])]) include(p.x, p.y, p.t);
-  for (const l of leaves) include(l.x, l.y, l.size);
+  for (const l of visibleLeaves) include(l.x, l.y, l.size);
   include(-groundW / 2, 0);
   include(groundW / 2, 0);
   const treeBounds = { ...bounds };
@@ -950,14 +836,15 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
     stage: trunkStage(nAll, art.trunkStages, cfg),
     spine,
     roots,
-    lead: lead.id,
+    lead: 'crown-lead',
   };
   return {
     trunk,
     limbs: limbGeoms,
     branches: out,
-    leaves,
-    clusters,
+    leaves: visibleLeaves,
+    pathLeafCount,
+    clusters: visibleClusters,
     grass,
     ground: { width: groundW, height: groundW * 0.3 },
     maturity: m,

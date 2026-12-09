@@ -5,7 +5,7 @@ import { makeDb } from '../../tests/e2e/fixture';
 import { GROWTH } from '../config/growth';
 import type { Branch, EntrySegment, Limb } from '../types';
 import { figCount, hitTestBranch, layoutTree, trunkWidth, type BranchGeom, type SpinePoint, type TreeLayout } from './layout';
-import { isMainLimb, limbInterval, mainLimbCount, planPlacement } from './placement';
+import { planPlacement } from './placement';
 
 const ART = { segmentVariants: 6, leafVariants: 3, trunkStages: 5, clusterVariants: 3, grassVariants: 3 };
 
@@ -98,79 +98,12 @@ test('segment length follows the stored 85-115% scale', () => {
   const a = { ...seg(0, 0), segmentScale: 0.85 };
   const b = { ...seg(0, 1), segmentScale: 1.15 };
   const [s0, s1] = geom(lay([branch(0)], [a, b]), 'b0').segments;
-  assert.ok(Math.abs(arc(s0.points) - GROWTH.branch.segmentLength * 0.85) < 1e-6);
-  assert.ok(Math.abs(arc(s1.points) - GROWTH.branch.segmentLength * 1.15) < 1e-6);
-});
-
-test('a path starts at its stored angle and side', () => {
-  const l = lay([branch(0, { side: 1, angle: 60 })], [seg(0, 0)]);
-  const p = first(geom(l, 'b0'));
-  assert.ok(Math.abs(p.h - Math.atan2(-Math.sin(Math.PI / 3), Math.cos(Math.PI / 3))) < 1e-9);
-  assert.equal(geom(l, 'b0').side, 1);
+  // (Both scaled by the branch's size for its height.)
+  assert.ok(Math.abs(arc(s1.points) / arc(s0.points) - 1.15 / 0.85) < 1e-6);
+  assert.ok(arc(s0.points) >= GROWTH.branch.segmentLength * 0.85 * GROWTH.trunk.topScale - 1e-6);
 });
 
 // ---- Limbs ----------------------------------------------------------------------------------
-
-test('a path on a limb sprouts from its stored point along that limb', () => {
-  const ls = [limb(0, { side: -1 })];
-  const bs = [branch(0, { limbId: 'l0', attachT: 0.6 }), branch(1, { limbId: 'l0', attachT: 1 })];
-  const l = lay(bs, [seg(0, 0), seg(1, 0)], ls);
-  const lg = l.limbs[0];
-  assert.equal(l.limbs.length, 1);
-  assert.ok(lg.main, 'the first limb is a main limb');
-  for (const id of ['b0', 'b1']) assert.ok(distToPolyline(lg.spine, first(geom(l, id))) < 1e-6, `${id} on the limb`);
-  // The point is attachT of the limb's length when the path was made.
-  const L = GROWTH.limb;
-  const along = (p: SpinePoint) => {
-    let acc = 0;
-    for (let j = 1; j < lg.spine.length; j++) {
-      const a = lg.spine[j - 1];
-      const b = lg.spine[j];
-      const seg = Math.hypot(b.x - a.x, b.y - a.y);
-      if (distToPolyline([a, b], p) < 1e-6) return acc + Math.hypot(p.x - a.x, p.y - a.y);
-      acc += seg;
-    }
-    return NaN;
-  };
-  assert.ok(Math.abs(along(first(geom(l, 'b0'))) - 0.6 * (L.mainBaseLength + L.mainLengthPerOwn)) < 1e-6);
-  // b1 came after b0: the limb carried two paths then, and the tree had one more path.
-  assert.ok(Math.abs(along(first(geom(l, 'b1'))) - (L.mainBaseLength + 2 * L.mainLengthPerOwn + L.mainLengthPerPath)) < 1e-6);
-  // Paths on a left limb grow left.
-  assert.equal(geom(l, 'b0').side, -1);
-});
-
-test('limbs are structure only: not paths, not tappable, no label', () => {
-  const ls = [limb(0)];
-  const l = lay([branch(0, { limbId: 'l0', attachT: 1 })], [seg(0, 0)], ls);
-  assert.equal(l.branches.length, 1, 'only the path is a branch');
-  // Near the trunk end of the limb (paths sprout further out): nothing to tap.
-  const p = l.limbs[0].spine[2];
-  assert.equal(hitTestBranch(l, p.x, p.y, 0), null);
-});
-
-test('limbs lengthen and thicken a little as paths are added to them', () => {
-  const ls = [limb(0)];
-  const one = lay([branch(0, { limbId: 'l0' })], [seg(0, 0)], ls).limbs[0];
-  const three = lay(
-    [branch(0, { limbId: 'l0' }), branch(1, { limbId: 'l0' }), branch(2, { limbId: 'l0' })],
-    [seg(0, 0), seg(1, 0), seg(2, 0)],
-    ls,
-  ).limbs[0];
-  const L = GROWTH.limb;
-  assert.ok(three.length > one.length);
-  assert.ok(three.length - one.length <= 2 * (L.mainLengthPerOwn + L.mainLengthPerPath + L.mainLengthPerEntry) + 1e-9, 'only a little');
-  assert.ok(three.spine[0].t > one.spine[0].t);
-  // Lengthening only adds to the end: the existing part keeps its shape (the fork itself rises).
-  const rel = (p: SpinePoint, o: SpinePoint) => xy({ x: p.x - o.x, y: p.y - o.y });
-  one.spine.slice(0, -1).forEach((p, j) => assert.deepEqual(rel(p, one.spine[0]), rel(three.spine[j], three.spine[0])));
-});
-
-test('a limb tapers from the trunk out', () => {
-  const t = treeOf(60);
-  assert.ok(t.limbs.length >= 5);
-  for (const lg of t.limbs)
-    for (let j = 1; j < lg.spine.length; j++) assert.ok(lg.spine[j].t <= lg.spine[j - 1].t + 1e-9);
-});
 
 // ---- Forks -------------------------------------------------------------------------------------
 
@@ -185,24 +118,6 @@ test('only a sub-path forks a branch, at its fork entry', () => {
   assert.ok(first(geom(l, 'b2')).t <= last(parent.segments[1].points).t + 1e-9, 'no thicker than its parent');
 });
 
-test('own paths never start on another path; sub-paths always do', () => {
-  const t = treeOf(80);
-  const db = grown(80);
-  const ends = new Map(t.branches.map((b) => [b.id, b.segments.flatMap((s) => s.points)]));
-  for (const b of db.branches) {
-    const p = first(geom(t, b.id));
-    if (b.parentBranchId) {
-      assert.ok(distToPolyline(ends.get(b.parentBranchId)!, p) < 1e-6, `${b.id} forks off its parent`);
-    } else if (b.limbId) {
-      const lg = t.limbs.find((x) => x.id === b.limbId)!;
-      assert.ok(distToPolyline(lg.spine, p) < 1e-6, `${b.id} sprouts from its limb`);
-    } else {
-      // The trunk's drawn center line is sampled every ~14 points: allow for the chord.
-      assert.ok(distToPolyline(t.trunk.spine, p) < 1, `${b.id} sprouts from the trunk`);
-    }
-  }
-});
-
 test('a sub-path whose parent is missing or newer grows as a path of its own', () => {
   const l = lay([branch(0, { parentBranchId: 'b9' }), branch(1, { parentBranchId: 'b2' }), branch(2)], [seg(0, 0), seg(1, 0), seg(2, 0)]);
   assert.equal(geom(l, 'b0').depth, 0);
@@ -210,47 +125,6 @@ test('a sub-path whose parent is missing or newer grows as a path of its own', (
 });
 
 // ---- Placement (decided once, when a path is created) ------------------------------------------
-
-test('the trunk splits in two with the first path, then grows a limb every 8-10 paths, on its own', () => {
-  const db = grown(120);
-  // Both grow with the first path (before the second one).
-  assert.equal(db.limbs[0].createdAt, db.limbs[1].createdAt);
-  assert.ok(db.limbs[1].createdAt < db.branches[1].createdAt);
-  assert.equal(db.branches[0].limbId && db.limbs.slice(0, 2).some((l) => l.id === db.branches[0].limbId), true);
-  assert.notEqual(db.limbs[0].side, db.limbs[1].side, 'the first two main limbs go opposite ways');
-  assert.ok(db.limbs.length >= 12 && db.limbs.length <= 16, `${db.limbs.length} limbs for 120 paths`);
-  db.limbs.slice(2).forEach((l, k) => {
-    const i = k + 2;
-    const since = db.branches.filter((b) => b.createdAt > db.limbs[i - 1].createdAt && b.createdAt < l.createdAt);
-    assert.equal(since.length, limbInterval('u', i), `limb ${i} after its interval`);
-    assert.ok(limbInterval('u', i) >= 8 && limbInterval('u', i) <= 10);
-  });
-  // 3 or 4 main limbs in the end; the rest are side limbs.
-  const mains = db.limbs.filter((l) => isMainLimb('u', l.ordinal)).length;
-  assert.equal(mains, mainLimbCount('u'));
-  assert.ok(mains >= 3 && mains <= 4);
-});
-
-test('own paths come off the trunk only until there are limbs; sub-paths have no limb', () => {
-  const db = grown(80);
-  const firstLimb = db.limbs[0].createdAt;
-  for (const b of db.branches) {
-    if (b.parentBranchId) assert.equal(b.limbId, null);
-    else if (b.createdAt > firstLimb) assert.ok(b.limbId, `${b.title} is on a limb`);
-    else assert.equal(b.limbId, null);
-  }
-});
-
-test('the crown stays balanced: limbs and paths on both sides', () => {
-  for (const seed of [3, 11, 29]) {
-    const db = grown(120, seed);
-    const left = db.limbs.filter((l) => l.side < 0).length;
-    assert.ok(Math.abs(2 * left - db.limbs.length) <= 2, `limbs balanced (seed ${seed})`);
-    const own = db.branches.filter((b) => !b.parentBranchId);
-    const lp = own.filter((b) => b.side === -1).length / own.length;
-    assert.ok(lp > 0.35 && lp < 0.65, `paths balanced (seed ${seed}: ${lp.toFixed(2)})`);
-  }
-});
 
 test('new paths are angled up and outward; sub-paths fork off their parent', () => {
   const B = GROWTH.branch;
@@ -267,33 +141,21 @@ test('new paths are angled up and outward; sub-paths fork off their parent', () 
 test('time lapse: the tree at any earlier moment is the same tree, cut short', () => {
   const db = grown(60);
   const full = layoutTree({ limbs: db.limbs, branches: db.branches, segments: db.entries }, ART);
-  const rel = (p: { x: number; y: number }, o: { x: number; y: number }) => xy({ x: p.x - o.x, y: p.y - o.y });
   for (const cut of [8, 20, 41]) {
     const at = db.branches[cut].createdAt;
-    const then = layoutTree(
-      {
-        limbs: db.limbs.filter((l) => l.createdAt <= at),
-        branches: db.branches.filter((b) => b.createdAt <= at),
-        segments: db.entries.filter((e) => e.createdAt <= at),
-      },
-      ART,
-    );
-    // The tree has grown taller since (the crown rose with the fork), but every branch that existed
-    // then has the same shape now, on the same limb: it only got longer.
+    const data = { limbs: [], branches: db.branches.filter((b) => b.createdAt <= at), segments: db.entries.filter((e) => e.createdAt <= at) };
+    const then = layoutTree(data, ART);
+    // The same cut always lays out the same way (the time lapse replays exactly)...
+    assert.deepEqual(layoutTree(data, ART), then);
+    // ...every path that existed then starts where it starts now, on the same side...
     for (const b of then.branches) {
-      if (!b.segments.length) continue; // no entries yet then
+      if (!b.segments.length || b.depth > 0) continue; // (a fork starts where its parent's entry ends, and the parent's size follows the tree)
       const now = geom(full, b.id);
       assert.equal(now.side, b.side);
-      const o0 = first(b);
-      const o1 = first(now);
-      b.segments.forEach((s, k) => s.points.forEach((p, j) => assert.deepEqual(rel(p, o0), rel(now.segments[k].points[j], o1))));
-    }
-    for (const l of then.limbs) {
-      const now = full.limbs.find((x) => x.id === l.id)!;
-      l.spine.slice(0, -1).forEach((p, j) => assert.deepEqual(rel(p, l.spine[0]), rel(now.spine[j], now.spine[0])));
+      assert.deepEqual(xy(first(now)), xy(first(b)));
     }
     // ...and the tree then was a smaller tree.
-    assert.ok(then.treeBounds.minY > full.treeBounds.minY);
+    assert.ok(then.treeBounds.minY >= full.treeBounds.minY);
   }
 });
 
@@ -315,38 +177,6 @@ test('old paths without stored placement still lay out the same way every time',
 
 // ---- Trunk ---------------------------------------------------------------------------------------------
 
-test('the tree gets taller with every path and every entry', () => {
-  const h = (n: number, extraEntry = false) => {
-    const db = grown(n);
-    const segs = extraEntry ? [...db.entries, { ...db.entries[0], id: 'extra', createdAt: '2030-01-01T00:00:00Z' }] : db.entries;
-    return -layoutTree({ limbs: db.limbs, branches: db.branches, segments: segs }, ART).treeBounds.minY;
-  };
-  for (const n of [3, 12, 30, 90]) {
-    assert.ok(h(n, true) > h(n), `taller per entry at ${n}`);
-    assert.ok(h(n + 1) > h(n), `taller per path at ${n}`);
-  }
-});
-
-test('the trunk splits about a third of the way up, at every size', () => {
-  for (const seed of [3, 11, 29])
-    for (const n of [5, 12, 30, 80, 140]) {
-      const t = treeOf(n, seed);
-      const r = t.trunk.height / -t.treeBounds.minY;
-      assert.ok(r > 0.28 && r < 0.42, `fork at ${r.toFixed(2)} of the height (${n} paths, seed ${seed})`);
-    }
-});
-
-test('the trunk thickens with each branch, is mature at 30, and never stops', () => {
-  let prev = 0;
-  for (let n = 0; n <= 500; n++) {
-    const w = trunkWidth(n);
-    assert.ok(w > prev, `width grows at ${n}`);
-    prev = w;
-  }
-  assert.equal(trunkWidth(30), GROWTH.trunk.matureWidth);
-  assert.ok(trunkWidth(60) > GROWTH.trunk.matureWidth * 1.4);
-});
-
 test('a full head of leaves at 30, and it keeps filling in', () => {
   let prev = 0;
   for (const n of [3, 10, 20, 30]) {
@@ -355,19 +185,6 @@ test('a full head of leaves at 30, and it keeps filling in', () => {
     prev = c;
   }
   assert.ok(treeOf(30).leaves.length >= 400, `leafy at 30 (${treeOf(30).leaves.length})`);
-});
-
-test('after 30 the tree keeps getting taller and wider', () => {
-  let prev = treeOf(30);
-  for (const n of [45, 60, 90, 150, 250]) {
-    const t = treeOf(n);
-    const w = (l: TreeLayout) => l.treeBounds.maxX - l.treeBounds.minX;
-    const h = (l: TreeLayout) => l.treeBounds.maxY - l.treeBounds.minY;
-    assert.ok(h(t) > h(prev), `taller at ${n}`);
-    assert.ok(w(t) > w(prev), `wider at ${n}`);
-    assert.ok(t.trunk.baseWidth > prev.trunk.baseWidth, `thicker at ${n}`);
-    prev = t;
-  }
 });
 
 test('wood tapers: thickness never grows toward the tip', () => {
@@ -422,82 +239,6 @@ test('bounds contain every branch and limb so they can be panned to', () => {
 
 // ---- Spacing and the trunk top ------------------------------------------------------------------
 
-test('branch attach points keep at least 1.5 leaf clumps apart; the tree grows to make room', () => {
-  const gap = GROWTH.foliage.clumpSize * GROWTH.foliage.attachGap;
-  const db = grown(120);
-  const t = layoutTree({ limbs: db.limbs, branches: db.branches, segments: db.entries }, ART);
-  const starts = (ids: string[]) => ids.map((id) => first(geom(t, id)));
-  for (const lg of t.limbs) {
-    // Along each limb: its paths, and on a main limb the side limbs that grow from it too.
-    const pts = starts(db.branches.filter((b) => b.limbId === lg.id && !b.parentBranchId).map((b) => b.id));
-    if (lg.main)
-      for (const sl of t.limbs) if (!sl.main && distToPolyline(lg.spine, sl.spine[0]) < 1e-6) pts.push(sl.spine[0]);
-    for (let i = 0; i < pts.length; i++)
-      for (let j = i + 1; j < pts.length; j++) assert.ok(Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) >= gap * 0.9, 'gap on limb');
-  }
-  // Every side limb grows from a main limb.
-  for (const sl of t.limbs.filter((l) => !l.main))
-    assert.ok(t.limbs.some((m) => m.main && distToPolyline(m.spine, sl.spine[0]) < 1e-6), 'side limb on a main limb');
-  // Crowding a limb lengthens it rather than squeezing paths in.
-  const ls = [limb(0)];
-  const many = Array.from({ length: 8 }, (_, i) => branch(i, { limbId: 'l0', attachT: 0.5 }));
-  const l = lay(many, many.map((_, i) => seg(i, 0)), ls);
-  const d = many.map((b) => first(geom(l, b.id)));
-  for (let i = 1; i < d.length; i++) assert.ok(Math.hypot(d[i].x - d[i - 1].x, d[i].y - d[i - 1].y) >= gap * 0.9);
-  assert.ok(l.limbs[0].length >= GROWTH.limb.mainBaseLength + 8 * GROWTH.limb.mainLengthPerOwn);
-});
-
-test('the trunk splits into 2-4 main limbs angled outward: no straight trunk to the top, no stub', () => {
-  for (const n of [5, 30, 80, 140]) {
-    const t = treeOf(n);
-    const ts = t.trunk.spine.map((p) => p.t);
-    for (let i = 1; i < ts.length; i++) assert.ok(ts[i] <= ts[i - 1] + 1e-9, 'never thickens going up');
-    const top = last(t.trunk.spine);
-    const mains = t.limbs.filter((l) => l.main);
-    assert.ok(mains.length >= 2 && mains.length <= 4, `${mains.length} main limbs`);
-    if (n >= 30) assert.ok(mains.length >= 3);
-    assert.ok(mains.some((l) => l.side < 0) && mains.some((l) => l.side > 0), 'both ways');
-    // The lead main limb carries on from the trunk's top, as thick as the trunk there (no ledge)...
-    const lead = mains.find((l) => l.id === t.trunk.lead)!;
-    assert.deepEqual(xy(lead.spine[0]), xy(top));
-    assert.ok(Math.abs(lead.spine[0].t - top.t) < 1e-6);
-    // ...the others come out from inside the trunk just below the fork...
-    for (const m of mains.filter((l) => l !== lead)) {
-      assert.ok(m.spine[0].y > top.y && m.spine[0].y < top.y + 60);
-      assert.ok(Math.abs(m.spine[0].x - top.x) < top.t / 2);
-    }
-    for (const m of mains) {
-      // ...every main limb tapers to a fine tip, angled outward, well above the fork.
-      for (let j = 1; j < m.spine.length; j++) assert.ok(m.spine[j].t <= m.spine[j - 1].t + 1e-9);
-      const end = last(m.spine);
-      assert.ok(end.t <= GROWTH.limb.mainTipThickness + GROWTH.limb.tipRoom, 'fine at the end');
-      assert.ok(Math.sign(end.x - top.x) === m.side, 'outward');
-      assert.ok(end.y < top.y - 100, 'above the fork');
-      assert.ok(m.tip);
-    }
-  }
-});
-
-test('a mature tree spreads wide like an oak, with a thick trunk that keeps thickening', () => {
-  for (const seed of [3, 11, 29]) {
-    const t = treeOf(120, seed);
-    const w = t.treeBounds.maxX - t.treeBounds.minX;
-    const h = t.treeBounds.maxY - t.treeBounds.minY;
-    assert.ok(w / h > 0.75, `crown width/height ${(w / h).toFixed(2)}`);
-  }
-  const widths = [30, 80, 140].map((n) => treeOf(n).trunk.baseWidth);
-  assert.ok(widths[0] < widths[1] && widths[1] < widths[2]);
-  // Fixed world sizes: leaves, grass and roots are the same size whatever the tree's size.
-  const small = treeOf(5);
-  const big = treeOf(140);
-  const range = (xs: number[]) => [Math.min(...xs), Math.max(...xs)];
-  assert.ok(range(big.leaves.map((l) => l.size))[1] <= GROWTH.foliage.leafSizeMax + 1e-9);
-  assert.deepEqual(range(small.grass.map((g) => g.size)).map((v) => v <= GROWTH.ground.tuftSizeMax), [true, true]);
-  assert.deepEqual(range(big.grass.map((g) => g.size)).map((v) => v <= GROWTH.ground.tuftSizeMax), [true, true]);
-  assert.ok(big.grass.length > small.grass.length, 'more grass, not bigger grass');
-  for (const r of big.trunk.roots) assert.ok(r.points[0].t <= GROWTH.trunk.rootMaxThickness && arc(r.points) <= GROWTH.trunk.rootLengthMax + 1);
-});
-
 // ---- Leaf and fig drawings (versions) -----------------------------------------------------------
 
 const noVariants = (l: TreeLayout) => JSON.stringify(l, (k, v) => (k === 'variant' ? undefined : v));
@@ -536,7 +277,7 @@ test('time lapse: leaves keep their drawings as the path grows', () => {
   const now = layoutTree({ limbs: [], branches: [branch(0)], segments: segs }, art);
   // Leaves are listed entry by entry, then the tip's. The first entries' leaves are the same
   // leaves (same angle; they sit a little wider as the wood thickens), with the same drawings.
-  const rel = (l: TreeLayout) => l.leaves.map((s) => `${s.angle.toFixed(6)},${s.variant}`);
+  const rel = (l: TreeLayout) => l.leaves.slice(0, l.pathLeafCount).map((s) => `${s.angle.toFixed(6)},${s.variant}`);
   const a = rel(then);
   const b = rel(now);
   let same = 0;
@@ -554,10 +295,10 @@ test('each path has one main leaf drawing and an occasional second, weighted tow
     const br = { ...branch(0), layoutSeed: 1000 + s * 7919 };
     const l = layoutTree({ limbs: [], branches: [br], segments: segs }, art);
     const counts = new Map<number, number>();
-    for (const leaf of l.leaves) counts.set(leaf.variant, (counts.get(leaf.variant) ?? 0) + 1);
+    for (const leaf of l.leaves.slice(0, l.pathLeafCount)) counts.set(leaf.variant, (counts.get(leaf.variant) ?? 0) + 1);
     assert.ok(counts.size <= 2, `a path uses at most two leaf drawings (got ${[...counts.keys()]})`);
     const [main, n] = [...counts].sort((a, b) => b[1] - a[1])[0];
-    assert.ok(n >= l.leaves.length * 0.6, 'the main drawing carries most of the path');
+    assert.ok(n >= l.pathLeafCount * 0.6, 'the main drawing carries most of the path');
     mains[main - 1]++;
     // Same seed, same drawings: the time lapse replays exactly.
     assert.deepEqual(
@@ -568,4 +309,153 @@ test('each path has one main leaf drawing and an occasional second, weighted tow
   const greens = mains[0] + mains[1] + mains[4];
   assert.ok(greens > 400 * 0.7, `green leaves lead most paths (${mains})`);
   assert.ok(mains[2] < 400 * 0.1, `teal leads few paths (${mains})`);
+});
+
+// ---- Trunk first ----------------------------------------------------------------------------------
+
+const slot = (k: number) => GROWTH.trunk.firstSlot + k * GROWTH.trunk.slotStep;
+const ownOf = (db: ReturnType<typeof grown>) => db.branches.filter((b) => !b.parentBranchId);
+/** Where a branch's wood is (thickness also follows what grows beyond, which later forks can add to). */
+const shape = (b: BranchGeom) => b.segments.map((s) => s.points.map((p) => [p.x, p.y]));
+
+test('own paths sprout from the trunk, oldest lowest, in their own slot, sides alternating', () => {
+  const t = treeOf(60);
+  const own = ownOf(grown(60)).slice(0, GROWTH.trunk.capSlots);
+  assert.ok(t.limbs.length >= 3 && t.limbs.length <= 5, 'only the crown limbs');
+  own.forEach((b, k) => {
+    const g = geom(t, b.id);
+    assert.ok(Math.abs(first(g).y + slot(k)) < 1e-6, `${b.id} at its slot`);
+    if (k > 0) assert.equal(g.side, -geom(t, own[k - 1].id).side, 'sides alternate');
+  });
+  // Same side: twice the slot step apart, so never crowded.
+  assert.ok(2 * GROWTH.trunk.slotStep >= 60);
+});
+
+test('branches start at the bark and grow outward, never across the trunk face', () => {
+  const t = treeOf(120);
+  const db = grown(120);
+  const sway = (y: number) => t.trunk.spine.reduce((a, p) => (Math.abs(p.y - y) < Math.abs(a.y - y) ? p : a)).x;
+  for (const b of ownOf(db).slice(0, GROWTH.trunk.capSlots)) {
+    const g = geom(t, b.id);
+    const p = first(g);
+    assert.ok(Math.sign(p.x - sway(p.y)) === g.side || Math.abs(p.x - sway(p.y)) < 1, 'starts on its own side');
+    for (const s of g.segments) for (const q of s.points.slice(1)) assert.ok(Math.sign(q.x - sway(q.y)) === g.side, 'grows outward');
+  }
+  const half = (y: number) => t.trunk.spine.reduce((a, q) => (Math.abs(q.y - y) < Math.abs(a.y - y) ? q : a)).t / 2;
+  for (const l of t.leaves) assert.ok(l.y <= -t.trunk.height || l.y >= 0 || Math.abs(l.x - sway(l.y)) >= half(l.y) - 15, 'no leaf over the trunk');
+  for (const br of t.branches) for (const f of br.figs) assert.ok(f.y <= -t.trunk.height || Math.abs(f.x - sway(f.y)) >= half(f.y) - 15, 'no fig over the trunk');
+});
+
+test('nothing moves: adding paths never changes an existing branch, and a time lapse replays exactly', () => {
+  const db = grown(120);
+  const all = { limbs: [], branches: db.branches, segments: db.entries };
+  const full = layoutTree(all, ART);
+  for (const cut of [5, 30, 77, 119]) {
+    const at = db.branches[cut].createdAt;
+    const then = layoutTree(
+      { limbs: [], branches: db.branches.filter((b) => b.createdAt <= at), segments: db.entries.filter((e) => e.createdAt <= at) },
+      ART,
+    );
+    for (const b of then.branches) {
+      const now = geom(full, b.id);
+      if (b.depth > 0 || !b.segments.length) continue;
+      assert.deepEqual(xy(first(now)), xy(first(b)), `${b.id} starts where it did`);
+    }
+  }
+  // Adding a path never moves any other.
+  const extra = [...db.branches, branch(900, { createdAt: '2030-01-01T00:00:00Z', layoutSeed: 5 })];
+  const more = layoutTree({ limbs: [], branches: extra, segments: [...db.entries, { ...seg(900, 0), createdAt: '2030-01-01T00:00:01Z' }] }, ART);
+  for (const b of full.branches.filter((x) => x.depth === 0 && x.segments.length)) assert.deepEqual(xy(first(geom(more, b.id))), xy(first(b)));
+});
+
+test('the trunk grows taller with each path until the cap, then stops for good', () => {
+  const K0 = GROWTH.trunk.capSlots;
+  let prev = 0;
+  for (const n of [3, 8, K0]) {
+    const t = treeOf(n);
+    assert.ok(t.trunk.height > prev);
+    prev = t.trunk.height;
+  }
+  const cap = slot(K0 - 1) + GROWTH.trunk.leader;
+  for (const n of [40, 60, 200, 600]) assert.ok(Math.abs(treeOf(n).trunk.height - cap) < 1e-6, `trunk height fixed at ${n} paths`);
+});
+
+test('after the cap the tree grows 3-5 main limbs, and later paths fill a dome wider than it is tall', () => {
+  for (const n of [40, 200, 600]) {
+    const t = treeOf(n);
+    assert.ok(t.limbs.length >= 3 && t.limbs.length <= 5, `${t.limbs.length} main limbs`);
+  }
+  const counts = new Set<number>();
+  for (let u = 0; u < 40; u++) {
+    const db = makeDb(30, { seed: 11, userId: 'user-' + u } as never);
+    counts.add(layoutTree({ limbs: db.limbs, branches: db.branches, segments: db.entries }, ART).limbs.length);
+  }
+  assert.ok([...counts].every((c) => c >= 3 && c <= 5) && counts.size >= 2, `limb counts vary by tree: ${[...counts]}`);
+  for (const n of [200, 600]) {
+    const t = treeOf(n);
+    const w = t.treeBounds.maxX - t.treeBounds.minX;
+    const h = t.treeBounds.maxY - t.treeBounds.minY;
+    assert.ok(w > h * 1.4, `${n} paths: ${Math.round(w)} wide, ${Math.round(h)} tall`);
+    assert.ok(t.trunk.height < h * 0.45, 'short trunk under the crown');
+  }
+});
+
+test('crown paths: starts, sides and angles never move when paths are added, and a time lapse replays', () => {
+  const db = grown(80);
+  const full = layoutTree({ limbs: [], branches: db.branches, segments: db.entries }, ART);
+  const crown = ownOf(db).slice(GROWTH.trunk.capSlots);
+  assert.ok(crown.length > 30);
+  for (const cut of [30, 55, 79]) {
+    const at = db.branches[cut].createdAt;
+    const then = layoutTree(
+      { limbs: [], branches: db.branches.filter((b) => b.createdAt <= at), segments: db.entries.filter((e) => e.createdAt <= at) },
+      ART,
+    );
+    for (const b of crown.filter((x) => x.createdAt <= at)) {
+      const a = then.branches.find((g) => g.id === b.id);
+      if (!a?.segments.length) continue;
+      assert.deepEqual(xy(first(a)), xy(first(geom(full, b.id))), `${b.id} starts in the same place`);
+      assert.equal(a.side, geom(full, b.id).side);
+    }
+  }
+});
+
+test('trunk width: quick while young, slowing, levelling off under the cap', () => {
+  const T = GROWTH.trunk;
+  const ws = [0, 5, 10, 20, 40, 80, 160, 320, 600, 2000].map((n) => trunkWidth(n));
+  for (let i = 1; i < ws.length; i++) assert.ok(ws[i] > ws[i - 1], 'still growing');
+  const gains = ws.slice(1).map((w, i) => (w - ws[i]) / ([5, 5, 10, 20, 40, 80, 160, 280, 1400][i]));
+  for (let i = 1; i < gains.length; i++) assert.ok(gains[i] < gains[i - 1], 'slower per path');
+  assert.ok(ws[ws.length - 1] <= T.maxWidth, 'never past the cap');
+  assert.ok(trunkWidth(600) > T.maxWidth * 0.97, 'near the cap by 600 paths');
+  // About half a 390-pt screen at the close-up scale.
+  assert.ok(T.maxWidth * GROWTH.view.scale <= 390 * 0.52);
+  for (const n of [12, 120, 300]) assert.ok(treeOf(n).trunk.baseWidth <= T.maxWidth + 1e-9);
+});
+
+test('fewer leaves per branch as the tree grows', () => {
+  const per = (n: number) => {
+    const t = treeOf(n);
+    return t.leaves.length / t.branches.reduce((a, b) => a + b.segments.length + 1, 0);
+  };
+  assert.ok(per(300) < per(40) * 0.85, `${per(300).toFixed(2)} vs ${per(40).toFixed(2)}`);
+  assert.ok(per(300) > 0, 'still leafy');
+});
+
+test('every branch of a big tree carries leaves at its tip (no bare fans)', () => {
+  const t = treeOf(300);
+  const sway = (y: number) => t.trunk.spine.reduce((a, p) => (Math.abs(p.y - y) < Math.abs(a.y - y) ? p : a));
+  const bare = t.branches.filter((b) => b.segments.length && !t.leaves.some((l) => Math.hypot(l.x - b.end.x, l.y - b.end.y) < 140));
+  // The only bare ones are short paths the thickening trunk has grown over (their tip is under the bark).
+  for (const b of bare) {
+    const c = sway(b.end.y);
+    assert.ok(Math.abs(b.end.x - c.x) < c.t / 2 + 20, `${b.id} is bare only where the trunk covers it`);
+  }
+  assert.ok(bare.length < t.branches.length * 0.03);
+});
+
+test('new paths alternate sides from the planner too, and need no limbs', () => {
+  const db = grown(30);
+  assert.equal(db.limbs.length, 0);
+  ownOf(db).forEach((b, k) => k && assert.equal(b.side, -ownOf(db)[k - 1].side!));
 });

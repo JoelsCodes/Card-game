@@ -2,8 +2,9 @@
  * Where path names go on screen. Pure, so it can be unit tested.
  *
  * Rules: a label sits at its branch's tip, is fully on screen, never overlaps another label and
- * never sits on top of any wood (branches, limbs, trunk). A label that can't be placed is hidden;
- * the selected (tapped) branch's label is always shown, and others make way for it.
+ * never sits on top of any wood (branches, trunk). Where labels would collide, the most recently
+ * grown paths win (then the busiest), and at most `max` show at once; the rest stay hidden until
+ * their branch is tapped. The selected (tapped) branch's label is always shown.
  * Labels are a fixed size on screen, so the result is in screen units relative to each tip.
  */
 import type { TreeLayout } from './layout';
@@ -78,8 +79,13 @@ export interface LabelInput {
   fontSize: number;
   /** The tapped branch: always shown. */
   selected?: string | null;
-  /** Ids in priority order after the selected one (e.g. the newest growth first). Others follow by size. */
+  /** Ids in priority order after the selected one. Others follow by latest growth, then size. */
   prefer?: string[];
+  /** Show at most this many labels (the selected one always shows). */
+  max?: number;
+  /** Spread: at most `crowdMax` labels within `crowdRadius` screen points of each other (selected one excepted). */
+  crowdRadius?: number;
+  crowdMax?: number;
   pad?: number;
   /** Labels stay at least this far inside the left and right screen edges (default: pad). */
   edge?: number;
@@ -127,19 +133,24 @@ export function placeLabels(inp: LabelInput): PlacedLabel[] {
   };
   const onScreen = (b: Rect) => b.x0 >= edge && b.x1 <= view.w - edge && b.y0 >= view.top && b.y1 <= view.h - view.bottom;
   const placed: Rect[] = [];
-  const hitsLabel = (b: Rect) => placed.some((p) => b.x0 < p.x1 + pad && b.x1 > p.x0 - pad && b.y0 < p.y1 + pad && b.y1 > p.y0 - pad);
+  // Two names closer than this (the paper outline counts) never both show: the more recent wins.
+  const gapL = pad + 6;
+  const hitsLabel = (b: Rect) => placed.some((p) => b.x0 < p.x1 + gapL && b.x1 > p.x0 - gapL && b.y0 < p.y1 + gapL && b.y1 > p.y0 - gapL);
 
   const byId = new Map(layout.branches.map((b) => [b.id, b]));
   const size = (id: string) => byId.get(id)!.segments.length;
+  const grown = (id: string) => byId.get(id)!.grownAt;
   const prefer = (inp.prefer ?? []).filter((id) => byId.has(id));
   const rest = layout.branches
     .map((b) => b.id)
     .filter((id) => id !== inp.selected && !prefer.includes(id))
-    .sort((a, b) => size(b) - size(a) || (a < b ? -1 : 1));
+    .sort((a, b) => (grown(a) > grown(b) ? -1 : grown(a) < grown(b) ? 1 : 0) || size(b) - size(a) || (a < b ? -1 : 1));
   const order = [...(inp.selected && byId.has(inp.selected) ? [inp.selected] : []), ...prefer.filter((id) => id !== inp.selected), ...rest];
 
   const out: PlacedLabel[] = [];
+  const max = inp.max ?? Infinity;
   for (const id of order) {
+    if (out.length >= max && id !== inp.selected) break;
     const br = byId.get(id)!;
     const text = labelText(br.title);
     const w = inp.measure(text);
@@ -177,6 +188,18 @@ export function placeLabels(inp: LabelInput): PlacedLabel[] {
       }
     }
     if (!pick) continue;
+    if (id !== inp.selected) {
+      const r = rectOf(pick);
+      const cx = (r.x0 + r.x1) / 2;
+      const cy = (r.y0 + r.y1) / 2;
+      const R = inp.crowdRadius ?? 0;
+      const max = (inp.crowdMax ?? Infinity) - 1; // other names allowed near any one name
+      const ctr = (q: Rect) => [(q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2];
+      const dist = (a: Rect, b: Rect) => Math.hypot(ctr(a)[0] - ctr(b)[0], ctr(a)[1] - ctr(b)[1]);
+      const near = placed.filter((q) => dist(q, r) < R);
+      // Neither this name nor any name it would join may end up with too many neighbours.
+      if (near.length > max || near.some((q) => placed.filter((o) => o !== q && dist(o, q) < R).length + 1 > max)) continue; // shows when tapped
+    }
     placed.push(rectOf(pick));
     out.push({ id, text, ax: br.label.x, ay: br.label.y, dx: pick[0], dy: pick[1], w });
   }
