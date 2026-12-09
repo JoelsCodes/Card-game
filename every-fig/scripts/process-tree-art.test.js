@@ -54,3 +54,16 @@ test('wood is solid inside its ink outline, soft outside it', () => {
   assert.equal(at(out, 40, 5, 2)[3], 0, 'paper is transparent');
   assert.deepEqual(trimBox(out, 40, 30), { left: 0, top: 7, width: 40, height: 16 });
 });
+
+test('art with its own transparency keeps it; wood is still filled inside its outline', () => {
+  const { keepAlpha, hasOwnAlpha } = require('./process-tree-art.js');
+  // 5x5: clear border, an ink ring (alpha 255) around a half-transparent centre.
+  const w = 5, h = 5, px = Buffer.alloc(w * h * 4);
+  for (let y = 1; y < 4; y++) for (let x = 1; x < 4; x++) px.set([200, 180, 40, x === 2 && y === 2 ? 60 : 255], (y * w + x) * 4);
+  assert.ok(hasOwnAlpha(px, w, h));
+  const leaf = keepAlpha(px, w, h, false);
+  assert.deepEqual([...leaf.subarray(48, 52)], [200, 180, 40, 60], 'colours and alpha are kept as drawn');
+  assert.equal(keepAlpha(px, w, h, true)[51], 255, 'enclosed wood becomes solid');
+  assert.equal(keepAlpha(px, w, h, true)[3], 0, 'outside stays clear');
+  assert.ok(!hasOwnAlpha(Buffer.alloc(16, 255), 2, 2), 'an opaque image has no own transparency');
+});

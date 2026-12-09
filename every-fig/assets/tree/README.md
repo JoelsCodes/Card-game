@@ -13,7 +13,8 @@ lists them).
    ```bash
    node scripts/process-tree-art.js
    ```
-   It turns the white transparent (soft edges, no white halo), trims the empty space, fits each
+   It turns the white transparent (soft edges, no white halo; art that already has a real
+   transparent background keeps its own), trims the empty space, fits each
    piece to its frame, and writes it to `art/` at 2x and 3x (`name@2x.png`, `name@3x.png`, plus
    `name.png`, a copy of 2x, which the web build loads). It also rewrites
    `src/tree/art.generated.ts`, which tells the app which real pieces exist.

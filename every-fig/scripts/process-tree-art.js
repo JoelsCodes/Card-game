@@ -5,7 +5,8 @@
  *   node scripts/process-tree-art.js            (from every-fig/)
  *
  * For each recognised file in raw/ (see RAW below, and assets/tree/README.md):
- *   1. The plain white background becomes transparent with soft edges. Each pixel is "unmixed"
+ *   1. The plain white background becomes transparent with soft edges. (Art that already has a
+ *      real transparent background, at least 5% fully clear, keeps its own transparency instead.) Each pixel is "unmixed"
  *      from the paper colour, so a pale watercolor wash becomes a pale, see-through wash and no
  *      white halo is left around edges. Wood (trunk, branches, tip) is made solid inside its
  *      outline so branches can tuck behind it.
@@ -147,6 +148,41 @@ function removePaper(px, w, h, wood) {
   return out;
 }
 
+/**
+ * For art that already comes with a real transparent background (e.g. from an image generator):
+ * keep its own alpha and colours, which are cleaner than unmixing them from white would be.
+ * Wood is still made solid inside its outline.
+ */
+function keepAlpha(rgba, w, h, wood) {
+  const out = Buffer.from(rgba);
+  if (!wood) return out;
+  const n = w * h;
+  const outside = new Uint8Array(n);
+  const stack = [];
+  const push = (i) => {
+    if (!outside[i] && out[i * 4 + 3] < OUTLINE * 255) { outside[i] = 1; stack.push(i); }
+  };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (stack.length) {
+    const i = stack.pop();
+    const x = i % w;
+    if (x > 0) push(i - 1);
+    if (x < w - 1) push(i + 1);
+    if (i >= w) push(i - w);
+    if (i < n - w) push(i + w);
+  }
+  for (let i = 0; i < n; i++) if (!outside[i]) out[i * 4 + 3] = 255;
+  return out;
+}
+
+/** True when an image has a real transparent background (at least 5% of it fully clear). */
+function hasOwnAlpha(rgba, w, h) {
+  let clear = 0;
+  for (let i = 3; i < rgba.length; i += 4) if (rgba[i] < 10) clear++;
+  return clear >= 0.05 * w * h;
+}
+
 /** Bounding box of the visible drawing. */
 function trimBox(rgba, w, h) {
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
@@ -222,8 +258,17 @@ async function processPiece(file, piece, outName) {
     return { written, warnings: [] };
   }
 
-  const { data, info } = await src.flatten({ background: '#ffffff' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  const rgba = removePaper(data, info.width, info.height, piece.wood);
+  // Art with its own transparent background keeps it; art on white has the white removed.
+  const own = await src.clone().ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  let rgba, info;
+  if (hasOwnAlpha(own.data, own.info.width, own.info.height)) {
+    info = own.info;
+    rgba = keepAlpha(own.data, info.width, info.height, piece.wood);
+  } else {
+    const flat = await src.flatten({ background: '#ffffff' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    info = flat.info;
+    rgba = removePaper(flat.data, info.width, info.height, piece.wood);
+  }
   // The ground keeps its whole frame (its wash fades out to the edges); everything else is trimmed.
   const box = piece.fit === 'frame' ? { left: 0, top: 0, width: info.width, height: info.height } : trimBox(rgba, info.width, info.height);
   if (!box) return { written, warnings: [`${path.basename(file)}: nothing drawn (it is all white), skipped`] };
@@ -346,4 +391,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { removePaper, trimBox, placement, PIECES };
+module.exports = { removePaper, keepAlpha, hasOwnAlpha, trimBox, placement, PIECES };
