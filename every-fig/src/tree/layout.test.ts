@@ -4,17 +4,25 @@ import { test } from 'node:test';
 import { makeDb } from '../../tests/e2e/fixture';
 import { GROWTH } from '../config/growth';
 import type { Branch, EntrySegment, Limb } from '../types';
-import { figCount, hitTestBranch, layoutTree, trunkWidth, type BranchGeom, type SpinePoint, type TreeLayout } from './layout';
+import { figCount, growthForm, GROWTH_FORMS, hitTestBranch, layoutTree, trunkWidth, type BranchGeom, type GrowthFormKind, type SpinePoint, type TreeLayout } from './layout';
 import { planPlacement } from './placement';
 
 const ART = { segmentVariants: 6, leafVariants: 3, trunkStages: 5, clusterVariants: 3, grassVariants: 3 };
 
 /** A grown tree of n paths, made through the real placement planner. */
-const grown = (n: number, seed = 11) => makeDb(n, { seed });
-const treeOf = (n: number, seed = 11) => {
-  const db = grown(n, seed);
+const grown = (n: number, seed = 11, userId = 'u') => makeDb(n, { seed, userId });
+const treeOf = (n: number, seed = 11, userId = 'u') => {
+  const db = grown(n, seed, userId);
   return layoutTree({ limbs: db.limbs, branches: db.branches, segments: db.entries }, ART);
 };
+/** A user id whose tree grows in the given form (and, for multi, with that many trunks). */
+const userWith = (kind: GrowthFormKind, stems = 0) => {
+  for (let i = 0; ; i++) {
+    const f = growthForm(`user-${i}`);
+    if (f.kind === kind && (!stems || f.stems === stems)) return `user-${i}`;
+  }
+};
+const SPREADING = userWith('spreading');
 
 function branch(i: number, extra: Partial<Branch> = {}): Branch {
   return {
@@ -344,7 +352,7 @@ test('branches start at the bark and grow outward, never across the trunk face',
   }
   const half = (y: number) => t.trunk.spine.reduce((a, q) => (Math.abs(q.y - y) < Math.abs(a.y - y) ? q : a)).t / 2;
   for (const l of t.leaves) assert.ok(l.y <= -t.trunk.height || l.y >= 0 || Math.abs(l.x - sway(l.y)) >= half(l.y) - 15, 'no leaf over the trunk');
-  for (const br of t.branches) for (const f of br.figs) assert.ok(Math.abs(f.x - sway(f.y)) >= half(f.y) - 15, 'no fig over the trunk');
+  for (const br of t.branches) for (const f of br.figs) assert.ok(f.y <= -t.trunk.height || Math.abs(f.x - sway(f.y)) >= half(f.y) - 15, 'no fig over the trunk');
 });
 
 test('nothing moves: adding paths never changes an existing branch, and a time lapse replays exactly', () => {
@@ -371,11 +379,12 @@ test('nothing moves: adding paths never changes an existing branch, and a time l
 
 test('the trunk gets taller with every path until it splits, then stays that height', () => {
   let prev = 0;
-  const top = slot(GROWTH.dome.splitAfter - 1) + GROWTH.trunk.leader;
+  const splitAfter = growthForm('u').splitAfter;
+  const top = slot(splitAfter - 1) + GROWTH.trunk.leader;
   for (const n of [3, 12, 30, 50, 90, 200, 600]) {
     const t = treeOf(n);
     const own = ownOf(grown(n)).length;
-    if (own <= GROWTH.dome.splitAfter) {
+    if (own <= splitAfter) {
       assert.ok(t.trunk.height > prev);
       assert.ok(Math.abs(t.trunk.height - (slot(own - 1) + GROWTH.trunk.leader)) < 1e-6);
     } else assert.ok(Math.abs(t.trunk.height - top) < 1e-6, `${n}: the trunk stopped at the split`);
@@ -388,12 +397,13 @@ test('the trunk gets taller with every path until it splits, then stays that hei
 test('after the split, the trunk carries 3 to 5 main limbs and later paths grow from limbs', () => {
   const D = GROWTH.dome;
   for (const seed of [1, 2, 3, 4, 5, 6]) {
-    const db = grown(300, seed);
+    const user = `user-${seed}`;
+    const db = grown(300, seed, user);
     const t = layoutTree({ limbs: [], branches: db.branches, segments: db.entries }, ART);
-    const mains = t.limbs.filter((l) => l.main);
+    const mains = t.limbs.filter((l) => l.main && l.id.startsWith('dome-'));
     assert.ok(mains.length >= D.limbsMin && mains.length <= D.limbsMax, `${mains.length} main limbs`);
-    assert.ok(t.limbs.length > mains.length, 'side limbs grow off the main limbs');
-    for (const b of ownOf(db).slice(D.splitAfter)) {
+    assert.ok(t.limbs.filter((l) => !l.main).length > 0, 'side limbs grow off the main limbs');
+    for (const b of ownOf(db).slice(growthForm(user).splitAfter)) {
       const g = geom(t, b.id);
       if (!g.segments.length) continue;
       const near = Math.min(...t.limbs.map((l) => distToPolyline(l.spine, first(g))));
@@ -404,7 +414,7 @@ test('after the split, the trunk carries 3 to 5 main limbs and later paths grow 
 
 test('a big tree is a dome: wider than tall, on a short trunk', () => {
   for (const n of [600, 2000]) {
-    const t = treeOf(n, 1);
+    const t = treeOf(n, 1, SPREADING);
     const b = t.treeBounds;
     const w = b.maxX - b.minX;
     const h = b.maxY - b.minY;
@@ -413,14 +423,15 @@ test('a big tree is a dome: wider than tall, on a short trunk', () => {
     assert.ok(f > 0.12 && f < 0.35, `${n}: trunk is ${(f * 100).toFixed(0)}% of the height`);
   }
   // A mid-size tree is a younger dome already: a short trunk, slim for its crown.
-  const mid = treeOf(150, 1);
+  const mid = treeOf(150, 1, SPREADING);
   const mh = mid.treeBounds.maxY - mid.treeBounds.minY;
-  assert.ok(mid.trunk.height / mh < 0.5, 'short trunk at 150');
+  assert.ok(mid.trunk.height / mh < 0.55, 'short trunk at 150');
   assert.ok(mid.trunk.baseWidth < (mid.treeBounds.maxX - mid.treeBounds.minX) * 0.1, 'slim for its crown');
 });
 
-test('nothing moves, ever: every branch keeps its wood as the tree grows (trunk and dome)', () => {
-  const db = grown(400);
+for (const [kind, stems] of [['spreading', 0], ['upright', 0], ['leaning', 0], ['multi', 2], ['multi', 3]] as const)
+test(`nothing moves, ever: every branch keeps its wood as the tree grows (${kind}${stems ? ` ${stems}` : ''})`, () => {
+  const db = grown(400, 11, userWith(kind, stems));
   const full = layoutTree({ limbs: [], branches: db.branches, segments: db.entries }, ART);
   const pts = (s: { points: SpinePoint[] }) => s.points.map(xy);
   for (const cut of [30, 60, 150, 260, 399]) {
@@ -440,6 +451,50 @@ test('nothing moves, ever: every branch keeps its wood as the tree grows (trunk 
       assert.ok(now, `${l.id} still there`);
       l.spine.forEach((p, k) => assert.deepEqual(xy(now.spine[k]), xy(p), `${l.id} point ${k}`));
     }
+  }
+});
+
+// ---- Growth forms ------------------------------------------------------------------------------
+
+test('every tree gets a growth form from its user, for good, and all four forms occur', () => {
+  const seen = new Set<string>();
+  for (let i = 0; i < 60; i++) {
+    const f = growthForm(`user-${i}`);
+    assert.deepEqual(growthForm(`user-${i}`), f, 'the same every time');
+    assert.ok(Math.abs(f.tilt) >= GROWTH.forms.tiltMin && Math.abs(f.tilt) <= GROWTH.forms.tiltMax, 'a slight lean');
+    assert.equal(f.stems, f.kind === 'multi' ? f.stems : 1);
+    if (f.kind === 'multi') assert.ok(f.stems === 2 || f.stems === 3);
+    seen.add(f.kind);
+  }
+  assert.deepEqual([...seen].sort(), [...GROWTH_FORMS].sort());
+});
+
+test('forms differ in shape: upright is narrower than spreading, multi has extra trunks, leaning bends', () => {
+  const box = (t: TreeLayout) => (t.treeBounds.maxX - t.treeBounds.minX) / (t.treeBounds.maxY - t.treeBounds.minY);
+  const spreading = treeOf(600, 1, SPREADING);
+  const upright = treeOf(600, 1, userWith('upright'));
+  assert.ok(box(upright) < box(spreading) * 0.8, `upright ${box(upright).toFixed(2)} vs spreading ${box(spreading).toFixed(2)}`);
+  assert.ok(upright.trunk.height > spreading.trunk.height, 'upright: a taller trunk');
+  for (const n of [2, 3]) {
+    const t = treeOf(300, 1, userWith('multi', n));
+    assert.equal(t.limbs.filter((l) => l.id.startsWith('stem-')).length, n - 1, `${n} trunks`);
+  }
+  const lu = userWith('leaning');
+  const lean = treeOf(300, 1, lu);
+  const top = lean.trunk.spine[lean.trunk.spine.length - 1];
+  assert.ok(Math.sign(top.x) === growthForm(lu).dir && Math.abs(top.x) > lean.trunk.height * 0.2, 'the trunk bends to its side');
+});
+
+test('main limbs are uneven: one or two dominate, and the two sides do not mirror', () => {
+  for (const user of ['user-1', 'user-2', 'user-3', 'user-4', 'user-5']) {
+    const t = treeOf(600, 1, user);
+    const mains = t.limbs.filter((l) => l.main && l.id.startsWith('dome-'));
+    // A main limb's reach: how many paths and side limbs it carries shows in its thickness and length.
+    const reach = mains.map((l) => l.length);
+    assert.ok(Math.max(...reach) > Math.min(...reach) * 1.3, `${user}: limb lengths ${reach.map((r) => r.toFixed(0))}`);
+    // Main limbs come in order round the crown (right to left): read the other way, they differ.
+    const odd = reach.reduce((acc, r, i) => acc + Math.abs(r - reach[reach.length - 1 - i]), 0);
+    assert.ok(odd > 0.15 * reach.reduce((a, r) => a + r, 0), `${user}: mirrored ${reach.map((r) => r.toFixed(0))}`);
   }
 });
 

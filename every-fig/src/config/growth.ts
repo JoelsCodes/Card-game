@@ -150,6 +150,43 @@ export const GROWTH = {
     sideFraction: 0.8,
   },
 
+  /**
+   * Growth forms: each tree gets one, from its user's id, for good (so it never changes shape).
+   * spreading: short trunk, wide low dome. upright: taller trunk, narrower rising crown.
+   * leaning: the trunk bends to one side and the crown sweeps the other way. multi: two or three
+   * trunks from the base. Every form also gets a slight lean, uneven main limbs (one or two
+   * dominant) and a bumpy crown edge.
+   */
+  forms: {
+    /** Slight lean of trunk and crown, degrees (either way). */
+    tiltMin: 1.5,
+    tiltMax: 5,
+    /** Crown edge bumps: how far the edge reaches in and out (share of its distance). */
+    outline: 0.24,
+    /** Main limbs: one or two dominant (reach and share of the crown), the rest weaker. */
+    vigorTop: [1.3, 1.55],
+    vigorRest: [0.72, 1.0],
+    shareTop: [1.25, 1.7],
+    shareRest: [0.55, 1.05],
+    /** Main limbs' lift varies by this factor (low..high). */
+    liftLow: 0.35,
+    liftHigh: 1.7,
+    spreading: { splitAfter: 30, spanLow: 8, spanHigh: 172, wx: 1, wy: 1 },
+    upright: { splitAfter: 40, spanLow: 24, spanHigh: 156, wx: 1.3, wy: 0.86 },
+    /** bend: the trunk's top sits bend x its height to one side; the crown turns sweep degrees back. */
+    leaning: { splitAfter: 32, spanLow: 8, spanHigh: 172, wx: 1, wy: 1, bend: 0.28, sweep: 18, sweepVigor: 0.35 },
+    /**
+     * Extra trunks: each spreads `spread` out from the main one (most of it within spreadLength of
+     * the base), is `scale` as thick, and stops at heightMin..heightMax of the main trunk.
+     * The main trunk is mainScale as thick, and with two trunks leans mainShift the other way.
+     */
+    multi: {
+      splitAfter: 30, spanLow: 8, spanHigh: 172, wx: 1, wy: 1,
+      offset: 60, spread: 480, spreadLength: 700, scale: 0.62, mainScale: 0.75, mainShift: 150,
+      heightMin: 0.72, heightMax: 0.88,
+    },
+  },
+
   limb: {
     /**
      * The trunk splits into mainMin..mainMax main limbs (per tree, from its id): two with the

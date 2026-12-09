@@ -808,8 +808,10 @@ const TreeDrawing = memo(function TreeDrawing({
       for (const l of woodWait ? [] : layout.limbs) {
         if (l.main !== main || (main && l.id === layout.trunk.lead)) continue;
         let u = bark ? barkPhase(l.id, bark.width()) : 0;
+        // A limb tucks its start back into the wood it grows from; an extra trunk stands on the ground.
+        const tuck = !l.id.startsWith('stem-');
         l.pieces.forEach((s, i) => {
-          u = addLimb(bark ?? images.segments[s.variant - 1], s, u, i === 0);
+          u = addLimb(bark ?? images.segments[s.variant - 1], s, u, tuck && i === 0);
         });
         if (l.tip) addLimb(bark ?? images.tip, l.tip, u);
       }
