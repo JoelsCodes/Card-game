@@ -172,6 +172,16 @@ export function trunkWidth(n: number, cfg: GrowthConfig = GROWTH): number {
   return t.maxWidth - (t.maxWidth - t.minWidth) * Math.exp(-Math.max(0, n) / t.widthTau);
 }
 
+/**
+ * The trunk's drawn width: trunkWidth until the split, then slower toward the same cap (see
+ * GROWTH.dome.widthTau). Branches still start where trunkWidth put the bark, so nothing moves.
+ */
+export function drawnTrunkWidth(n: number, atSplit: number | null, cfg: GrowthConfig = GROWTH): number {
+  if (atSplit === null) return trunkWidth(n, cfg);
+  const w = trunkWidth(atSplit, cfg);
+  return w + (cfg.trunk.maxWidth - w) * (1 - Math.exp(-Math.max(0, n - atSplit) / cfg.dome.widthTau));
+}
+
 export function trunkStage(n: number, stages: number, cfg: GrowthConfig = GROWTH): number {
   let stage = 1;
   cfg.trunk.stageThresholds.forEach((min, i) => {
@@ -307,7 +317,9 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
   // ---- Trunk width -------------------------------------------------------------------
   // Thick at the base (trunkWidth: soft cap), narrowing steadily to crownW at the top, where it
   // splits into the crown's main limbs.
-  const baseW = Math.min(T.maxWidth, trunkWidth(nAll, cfg));
+  // (Branch count when the trunk split: when the first path on a limb was made.)
+  const atSplitN = split ? branches.indexOf(limbPaths[0]) + 1 : null;
+  const baseW = Math.min(T.maxWidth, drawnTrunkWidth(nAll, atSplitN, cfg));
   const topW = split ? baseW * D.topFraction : Math.max(T.leaderTipWidth, baseW * T.crownFraction);
   const widthAt = (y: number) => lerp(baseW, topW, Math.pow(clamp(-y / H, 0, 1), T.taperCurve));
 
@@ -611,8 +623,7 @@ export function layoutTree(tree: TreeInput, art: ArtCounts, cfg: GrowthConfig = 
     const mids = Array.from({ length: nMain }, (_, i) => lerp(D.spanLow, D.spanHigh, (i + 0.5) / nMain) * DEG);
     const leadAt = mids.reduce((bi, c, i) => (Math.abs(c - Math.PI / 2) < Math.abs(mids[bi] - Math.PI / 2) ? i : bi), 0);
     // Placed by the trunk's top as it was at the split (it thickens later, over the limbs' bases).
-    const atSplit = branches.indexOf(limbPaths[0]) + 1;
-    const topAtSplit = Math.min(T.maxWidth, trunkWidth(atSplit, cfg)) * D.topFraction;
+    const topAtSplit = Math.min(T.maxWidth, trunkWidth(atSplitN!, cfg)) * D.topFraction;
     // Paths start clear of the trunk's top.
     const firstMain = Math.ceil(Math.max(D.firstSlot, topAtSplit * 1.1) / D.step) * D.step;
     mids.forEach((c, i) => {

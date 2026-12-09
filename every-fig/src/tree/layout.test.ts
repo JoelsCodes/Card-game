@@ -319,8 +319,8 @@ const ownOf = (db: ReturnType<typeof grown>) => db.branches.filter((b) => !b.par
 const shape = (b: BranchGeom) => b.segments.map((s) => s.points.map((p) => [p.x, p.y]));
 
 test('own paths sprout from the trunk, oldest lowest, in their own slot, sides alternating', () => {
-  const t = treeOf(50);
-  const own = ownOf(grown(50));
+  const t = treeOf(35);
+  const own = ownOf(grown(35));
   assert.ok(own.length <= GROWTH.dome.splitAfter, 'not split yet');
   assert.equal(t.limbs.length, 3, 'only the crown limbs');
   own.forEach((b, k) => {
@@ -402,7 +402,7 @@ test('after the split, the trunk carries 3 to 5 main limbs and later paths grow 
   }
 });
 
-test('a big tree is a dome: wider than tall, the trunk about a third of the height', () => {
+test('a big tree is a dome: wider than tall, on a short trunk', () => {
   for (const n of [600, 2000]) {
     const t = treeOf(n, 1);
     const b = t.treeBounds;
@@ -410,8 +410,13 @@ test('a big tree is a dome: wider than tall, the trunk about a third of the heig
     const h = b.maxY - b.minY;
     assert.ok(w > h, `${n}: ${w.toFixed(0)} wide, ${h.toFixed(0)} tall`);
     const f = t.trunk.height / h;
-    assert.ok(f > 0.2 && f < 0.45, `${n}: trunk is ${(f * 100).toFixed(0)}% of the height`);
+    assert.ok(f > 0.12 && f < 0.35, `${n}: trunk is ${(f * 100).toFixed(0)}% of the height`);
   }
+  // A mid-size tree is a younger dome already: a short trunk, slim for its crown.
+  const mid = treeOf(150, 1);
+  const mh = mid.treeBounds.maxY - mid.treeBounds.minY;
+  assert.ok(mid.trunk.height / mh < 0.5, 'short trunk at 150');
+  assert.ok(mid.trunk.baseWidth < (mid.treeBounds.maxX - mid.treeBounds.minX) * 0.1, 'slim for its crown');
 });
 
 test('nothing moves, ever: every branch keeps its wood as the tree grows (trunk and dome)', () => {
@@ -442,6 +447,13 @@ test('trunk width: quick while young, slowing, levelling off under the cap', () 
   const T = GROWTH.trunk;
   const ws = [0, 5, 10, 20, 40, 80, 160, 320, 600, 2000].map((n) => trunkWidth(n));
   for (let i = 1; i < ws.length; i++) assert.ok(ws[i] > ws[i - 1], 'still growing');
+  // The drawn trunk never gets thinner as the tree grows, through the split too.
+  let w = 0;
+  for (let n = 7; n <= 700; n += 7) {
+    const d = treeOf(n, 1).trunk.baseWidth;
+    assert.ok(d >= w - 1e-9, `${n}: ${d} after ${w}`);
+    w = d;
+  }
   const gains = ws.slice(1).map((w, i) => (w - ws[i]) / ([5, 5, 10, 20, 40, 80, 160, 280, 1400][i]));
   for (let i = 1; i < gains.length; i++) assert.ok(gains[i] < gains[i - 1], 'slower per path');
   assert.ok(ws[ws.length - 1] <= T.maxWidth, 'never past the cap');

@@ -96,7 +96,12 @@ export const GROWTH = {
    * 2 x `spacing` where the limb has reached, the limb grows a side limb that takes half of it.
    */
   dome: {
-    splitAfter: 55,
+    splitAfter: 30,
+    /**
+     * After the split the trunk thickens more slowly (toward the same cap, by e^(-paths since / widthTau)),
+     * so a young dome stands on a slim trunk and fills out as its crown does.
+     */
+    widthTau: 200,
     /** After the split the trunk's top is this fraction of its base width (it carries the crown). */
     topFraction: 0.55,
     limbsMin: 3,
