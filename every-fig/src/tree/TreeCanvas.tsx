@@ -71,6 +71,8 @@ interface Props {
 const LABEL_SIZE = 16;
 /** In the whole-tree view, the bottom of the tree stays this far above the safe area: clear of the buttons. */
 const WHOLE_BOTTOM_ROOM = 66;
+/** Room a path's name needs beside its tip (screen points), for the opening view. */
+const NAME_ROOM = 130;
 /** Path names stay this far inside the left and right screen edges (room for their outline too). */
 const LABEL_EDGE = 12;
 /**
@@ -85,6 +87,12 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
   const font = useFont(LABEL_FONT, LABEL_SIZE);
   const layout = useMemo(() => layoutTree({ limbs, branches, segments }, ART_COUNTS), [limbs, branches, segments]);
   const dots = useMemo(() => woodDots(layout), [layout]);
+  // The branch that grew last: the view opens on it, and its name always shows when it is on screen.
+  const newestId = useMemo(() => {
+    let n: (typeof layout.branches)[number] | null = null;
+    for (const br of layout.branches) if (!n || br.grownAt > n.grownAt) n = br;
+    return n?.id ?? null;
+  }, [layout]);
   const [size, setSize] = useState({ w: 0, h: 0 });
 
   const tx = useSharedValue(0);
@@ -110,12 +118,13 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
         fontSize: LABEL_SIZE,
         selected,
         prefer: focus ? [focus.branchId] : [],
+        force: newestId ? [newestId] : [],
         max: V.maxLabels,
         pad: V.labelPadding,
         edge: LABEL_EDGE,
       }),
     );
-  }, [font, size, layout, dots, tx, ty, scale, selected, focus, bottomInset, topInset]);
+  }, [font, size, layout, dots, tx, ty, scale, selected, focus, bottomInset, topInset, newestId]);
   const settleRef = useRef(settle);
   settleRef.current = settle;
   const settleSoon = useCallback(() => settleRef.current(), []);
@@ -138,7 +147,12 @@ export function TreeCanvas({ limbs, branches, segments, onBranchPress, focus, bo
     const m = GROWTH.view.margin;
     const b = layout.bounds;
     const y = Math.max(groundY, size.h * GROWTH.view.newestFromTop - newest.end.y * s);
-    const x = clampAxis(size.w / 2 - (newest.end.x / 2) * s, b.minX - m, b.maxX + m, size.w, s);
+    let x = clampAxis(size.w / 2 - (newest.end.x / 2) * s, b.minX - m, b.maxX + m, size.w, s);
+    // If that leaves no room for the newest path's name (it reads outward from the tip), bring the
+    // tip in from the edge, as when gliding to a path.
+    const tip = x + newest.end.x * s;
+    const fits = newest.side < 0 ? tip >= NAME_ROOM && tip <= size.w - LABEL_EDGE : tip <= size.w - NAME_ROOM && tip >= LABEL_EDGE;
+    if (!fits) x = clampAxis(size.w * (newest.side < 0 ? 0.62 : 0.38) - newest.end.x * s, b.minX - m, b.maxX + m, size.w, s);
     return { s, x, y };
   }, [layout, size, bottomInset]);
   // The whole tree as large as fits: its top leaves just below the header and the ground just

@@ -69,3 +69,20 @@ test('a hidden name shows when its branch is tapped (others make way)', () => {
   // And it can be tapped to open.
   assert.equal(labelAt(again, cam, FS, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2), hidden.id);
 });
+
+test("the newest growth's name shows on screen even inside a dense crown (over wood if it must)", () => {
+  const { layout, dots } = setup(600, 0.45);
+  let newest = layout.branches[0];
+  for (const b of layout.branches) if (b.grownAt > newest.grownAt) newest = b;
+  // The tip in the middle of the screen, as the opening view puts it.
+  const cam = { s: 0.45, tx: 195 - newest.end.x * 0.45, ty: 330 - newest.end.y * 0.45 };
+  const forced = placeLabels({ layout, dots, cam, view, measure, fontSize: FS, max: 10, force: [newest.id] });
+  const l = forced.find((x) => x.id === newest.id);
+  assert.ok(l, 'its name shows');
+  const r = rect(l, cam);
+  assert.ok(r.x0 >= 0 && r.x1 <= view.w && r.y0 >= view.top && r.y1 <= view.h - view.bottom, 'fully on screen');
+  const rs = forced.map((x) => rect(x, cam));
+  for (let i = 0; i < rs.length; i++)
+    for (let j = i + 1; j < rs.length; j++)
+      assert.ok(rs[i].x1 <= rs[j].x0 || rs[j].x1 <= rs[i].x0 || rs[i].y1 <= rs[j].y0 || rs[j].y1 <= rs[i].y0, 'no overlap');
+});

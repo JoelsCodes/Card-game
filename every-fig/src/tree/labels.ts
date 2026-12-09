@@ -81,6 +81,8 @@ export interface LabelInput {
   selected?: string | null;
   /** Ids in priority order after the selected one. Others follow by latest growth, then size. */
   prefer?: string[];
+  /** Ids whose name shows even where it can only go over wood (like the selected one): the newest growth. */
+  force?: string[];
   /** Show at most this many labels (the selected one always shows). */
   max?: number;
   pad?: number;
@@ -174,10 +176,10 @@ export function placeLabels(inp: LabelInput): PlacedLabel[] {
       const b = rectOf(c);
       return onScreen(b) && !hitsLabel(b) && !onWood(b);
     });
-    if (!pick && id === inp.selected) {
+    if (!pick && (id === inp.selected || inp.force?.includes(id))) {
       // The tapped branch always shows its name: nearest spot on screen, wood or not.
-      pick = candidates.find((c) => onScreen(rectOf(c)));
-      if (!pick) {
+      pick = candidates.find((c) => onScreen(rectOf(c)) && !hitsLabel(rectOf(c))) ?? (id === inp.selected ? candidates.find((c) => onScreen(rectOf(c))) : undefined);
+      if (!pick && id === inp.selected) {
         const b = rectOf(candidates[0]);
         const sx = Math.min(Math.max(b.x0, edge), view.w - edge - w) - b.x0;
         const sy = Math.min(Math.max(b.y0, view.top), view.h - view.bottom - (b.y1 - b.y0)) - b.y0;
